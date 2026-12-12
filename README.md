@@ -121,6 +121,8 @@ The account's own MCP servers stay off. Before each attempt, Skírnir asks the h
 - copilot: `copilot mcp list --json`, built-in servers such as `github-mcp-server` included, then `--disable-mcp-server <name>`.
 - opencode: `opencode debug config --standalone`, then `{"disabled": true}` for each server in `OPENCODE_CONFIG_CONTENT`.
 
+Each of these commands gets 30 seconds. One that takes longer, as a harness's first start after a restart can, fails the attempt with `retry_after: 0` and no reason: the harness has not run, so Huginn offers a run that has attempts left to a runner again.
+
 `keep_mcp_servers` names servers a run may still use, such as a documentation server.
 
 Some tools come with the login rather than any config: claude.ai's connectors for claude, and ChatGPT's apps and plugins for codex. They reach the account owner's mail, files and other services without Huginn's bindings or approvals, so Skírnir turns them off, with `ENABLE_CLAUDEAI_MCP_SERVERS=false` for claude and `--disable apps --disable plugins` for codex. An executor with `account_connectors: true` keeps them; the other harnesses have none and refuse the setting.

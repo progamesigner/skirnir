@@ -24,7 +24,7 @@ import (
 const JobCredentialEnv = "HUGINN_JOB_TOKEN"
 
 // ListTimeout bounds a harness's own listing commands, such as `mcp list`.
-const ListTimeout = 30 * time.Second
+var ListTimeout = 30 * time.Second
 
 // LongestRest is the longest Huginn rests an executor.
 const LongestRest = 7 * 86400
@@ -43,11 +43,15 @@ var passed = []string{
 var passedPrefixes = []string{"LC_", "XDG_"}
 
 // Error says the harness cannot run this job, and why.
-type Error struct{ Message string }
+type Error struct {
+	Message string
+	// The harness had not started, so trying the run again repeats nothing.
+	Retry bool
+}
 
 func (e *Error) Error() string { return e.Message }
 
-func fail(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
+func fail(format string, args ...any) error { return &Error{Message: fmt.Sprintf(format, args...)} }
 
 // Turn is one job as the harness runs it.
 type Turn struct {
@@ -206,7 +210,7 @@ func (b *base) listJSON(ctx context.Context, turn Turn, env map[string]string, a
 	case <-ctx.Done():
 		group.Kill()
 		<-done
-		return nil, fail("%s timed out", what)
+		return nil, &Error{Message: what + " timed out", Retry: true}
 	}
 	err = waited
 	if err != nil {

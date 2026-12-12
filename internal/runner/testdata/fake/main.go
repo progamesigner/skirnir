@@ -51,6 +51,9 @@ func save(call map[string]any) {
 
 // listing prints the recorded file, or the fallback, for a harness's own listing command.
 func listing(file, fallback string) {
+	if _, err := os.Stat(record("listing.hang")); err == nil {
+		time.Sleep(60 * time.Second)
+	}
 	if data, err := os.ReadFile(record(file)); err == nil {
 		os.Stdout.Write(data)
 		fmt.Println()

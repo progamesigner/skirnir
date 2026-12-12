@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/progamesigner/skirnir/internal/harness"
 	"github.com/progamesigner/skirnir/internal/huginn"
 )
 
@@ -78,6 +79,20 @@ func TestAnMCPServerThatCannotBeTurnedOffFailsTheJob(t *testing.T) {
 	})
 	if e.called() {
 		t.Fatal("codex ran with a server it could not turn off")
+	}
+}
+
+func TestAListingThatTimesOutLeavesTheRunToHuginnToTryAgain(t *testing.T) {
+	e := newEnv(t)
+	e.write("listing.hang", "")
+	before := harness.ListTimeout
+	harness.ListTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { harness.ListTimeout = before })
+	same(t, e.attempt("c7", object{"prompt": "hi"}, none), object{
+		"status": "failed", "error": "codex mcp list --json timed out", "retry_after": 0,
+	})
+	if e.called() {
+		t.Fatal("codex ran after its listing timed out")
 	}
 }
 

@@ -285,8 +285,11 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 		outcome, code, stopped, err := r.run(ctx, h, harness.For(executor), turn, logPath, events)
 		if err != nil {
 			result := failed(err.Error())
+			var cannot *harness.Error
 			if finished != nil {
 				result.Output = output(*finished)
+			} else if errors.As(err, &cannot) && cannot.Retry {
+				result.RetryAfter = new(int)
 			}
 			return result
 		}
