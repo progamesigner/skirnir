@@ -1,0 +1,32 @@
+repos:
+- repo: local
+  hooks:
+  - id: actionlint
+    name: actionlint
+    entry: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+    language: system
+    files: ^\.github/workflows/
+    pass_filenames: false
+
+  - id: go-mod-tidy
+    name: go-mod-tidy
+    entry: go mod tidy -diff
+    language: system
+    files: (\.go|^go\.mod|^go\.sum)$
+    pass_filenames: false
+
+  - id: golangci-lint
+    name: golangci-lint
+    entry: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+    language: system
+    types:
+    - go
+    pass_filenames: false
+
+- repo: https://github.com/google/yamlfmt
+  rev: v0.21.0
+  hooks:
+  - id: yamlfmt
+    args:
+    - -formatter
+    - force_array_style=block,indentless_arrays=true,retain_line_breaks_single=true

@@ -132,3 +132,21 @@ claude needs no list: `--strict-mcp-config` skips every server in the account's 
 ## Code
 
 `internal/runner` claims, renews and reports; it knows nothing about any harness. Beside `runner.go`, `workspaces.go` gives each key its directory, `files.go` moves a run's files in and out, `stream.go` sends its events and `steers.go` keeps track of its steers. Each harness in `internal/harness` has three duties: `Launch` builds the command and its environment, `Converse` hands the turn over once it runs (agy, which `Listens`, also reads what it prints), and `Line` folds each printed line into the outcome as it arrives, so a turn's output is never held whole in memory. `internal/huginn` speaks Huginn's attempts API, `internal/config` reads the YAML config, and `internal/proc` starts and stops a harness with all it started, on each platform.
+
+## Development
+
+`checks.yaml` runs these: every pre-commit hook in one step, and the tests on Linux, macOS and Windows. `.pre-commit-config.yaml` pins yamlfmt, golangci-lint and actionlint, the last two through `go run`, and `.golangci.yaml` says which linters run.
+
+```sh
+go test -race ./...
+uvx pre-commit run --all-files
+uvx pre-commit install
+```
+
+`uvx pre-commit install` runs the same hooks before each commit.
+
+The tests run the runner against a fake Huginn and a fake harness, `internal/runner/testdata/fake`, built once under each harness's name, so they need neither.
+
+## Releases
+
+Push a `vMAJOR.MINOR.PATCH` tag on a `main` commit, or `vMAJOR.MINOR.PATCH-PRERELEASE` such as `v1.2.0-rc.1` for a prerelease. `release.yaml` refuses a commit not on `main`, builds the binaries, attests them and creates the release with them attached. A prerelease tag makes a GitHub prerelease, which never becomes the latest release. Nobody sees a release before its binaries are attached.
