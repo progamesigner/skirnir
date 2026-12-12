@@ -22,6 +22,8 @@ import (
 type Kind struct {
 	// The variable that points the harness at the account in `home`; empty has none.
 	HomeEnv string
+	// The flag that points the harness at the account in `home` when no variable does.
+	HomeFlag string
 	// Whether the account's own MCP servers are turned off one by one.
 	Filtering bool
 	// Whether the account brings tools of its own from the vendor, e.g. claude.ai's.
@@ -33,7 +35,7 @@ var Kinds = map[string]Kind{
 	"claude":   {HomeEnv: "CLAUDE_CONFIG_DIR", Connected: true},
 	"copilot":  {HomeEnv: "COPILOT_HOME", Filtering: true},
 	"opencode": {Filtering: true},
-	"agy":      {Filtering: true},
+	"agy":      {HomeFlag: "--gemini-dir", Filtering: true},
 }
 
 var mcpName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -177,7 +179,7 @@ func (c *Config) checkExecutor(name string, e *Executor) error {
 		return errors.New("an executor needs a name")
 	case !mcpName.MatchString(e.MCPServer):
 		return fmt.Errorf("mcp_server %q may hold only letters, digits, _ and -", e.MCPServer)
-	case e.Home != "" && kind.HomeEnv == "":
+	case e.Home != "" && kind.HomeEnv == "" && kind.HomeFlag == "":
 		return fmt.Errorf("a %s executor takes no home", e.Harness)
 	case len(e.KeepMCPServers) > 0 && !kind.Filtering:
 		return fmt.Errorf("a %s executor takes no keep_mcp_servers", e.Harness)

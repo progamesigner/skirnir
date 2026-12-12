@@ -35,23 +35,30 @@ func (a *Agy) Listens() bool { return true }
 func (a *Agy) Launch(_ context.Context, turn Turn) (Launch, error) {
 	a.replaying = turn.Session != ""
 	env := a.env(turn)
-	if err := a.refuseAccountServers(turn, env); err != nil {
+	account := a.executor.HomePath(env["HOME"])
+	if err := a.refuseAccountServers(turn, env, account); err != nil {
 		return Launch{}, err
 	}
-	argv := append([]string{a.executor.Command, "acp"}, a.executor.Args...)
-	return Launch{argv, environ(env)}, nil
+	argv := []string{a.executor.Command, "acp"}
+	if account != "" {
+		argv = append(argv, a.executor.Kind().HomeFlag, account)
+	}
+	return Launch{append(argv, a.executor.Args...), environ(env)}, nil
 }
 
 // refuseAccountServers fails a job that agy would hand MCP servers no session can turn off.
-func (a *Agy) refuseAccountServers(turn Turn, env map[string]string) error {
-	home := env["HOME"]
-	if home == "" {
-		home, _ = os.UserHomeDir()
+func (a *Agy) refuseAccountServers(turn Turn, env map[string]string, account string) error {
+	if account == "" {
+		home := env["HOME"]
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		account = filepath.Join(home, ".gemini")
 	}
 	var names []string
 	// NOTE: in the order agy reads them, each file's names sorted
 	for _, place := range [][2]string{
-		{home, ".gemini/config/mcp_config.json"},
+		{account, "config/mcp_config.json"},
 		{turn.Cwd, ".agents/mcp_config.json"},
 	} {
 		data, err := readConfig(place[0], place[1], turn.As)

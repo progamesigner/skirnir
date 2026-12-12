@@ -221,6 +221,29 @@ func TestAnotherUsersHarnessGetsItsHomeNotTheRunners(t *testing.T) {
 	check(t, [3]string{env["HOME"], env["USER"], env["XDG_RUNTIME_DIR"]}, [3]string{"/home/agent", "agent", ""})
 }
 
+func TestAgyWithAHomeReadsItsAccountThereAndNotUnderGemini(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write := func(dir, name string) {
+		os.MkdirAll(filepath.Join(dir, "config"), 0o755)
+		os.WriteFile(filepath.Join(dir, "config", "mcp_config.json"), []byte(`{"mcpServers": {"`+name+`": {}}}`), 0o644)
+	}
+	write(filepath.Join(home, ".gemini"), "mine")
+	e := executor("agy")
+	e.Home = "~/.gemini-runs"
+	runs := filepath.Join(home, ".gemini-runs")
+	launch, err := For(e).Launch(context.Background(), Turn{Prompt: "hi", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, launch.Argv, []string{"agy", "acp", "--gemini-dir", runs})
+	write(runs, "theirs")
+	_, err = For(e).Launch(context.Background(), Turn{Prompt: "hi", Cwd: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "'theirs'") {
+		t.Fatal(err)
+	}
+}
+
 func TestAgyFollowsAnMCPConfigLinkedFromElsewhereWithoutRunAs(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	outside := filepath.Join(t.TempDir(), "mcp_config.json")

@@ -40,7 +40,7 @@ Executor names are opaque to Huginn. Each entry under `executors` decides what t
 | `claude` | `claude -p --output-format stream-json` | `CLAUDE_CONFIG_DIR` | `--resume <session>`; claude finds a session only from the directory it began in, which the workspace keeps |
 | `copilot` | `copilot --output-format json` | `COPILOT_HOME` | `--resume=<session>` |
 | `opencode` | `opencode run --standalone --format json` | nothing: opencode keeps its login and config in the XDG directories, so `home` is refused | `--session <session>` |
-| `agy` | `agy acp`, an [Agent Client Protocol](https://agentclientprotocol.com) agent | nothing: agy keeps its login and config under `~/.gemini`, so `home` is refused | `session/load` |
+| `agy` | `agy acp`, an [Agent Client Protocol](https://agentclientprotocol.com) agent | `--gemini-dir`, which holds agy's login and config (by default `~/.gemini`) | `session/load` |
 
 ## What a run becomes
 
@@ -125,7 +125,7 @@ The account's own MCP servers stay off. Before each attempt, Skírnir asks the h
 
 Some tools come with the login rather than any config: claude.ai's connectors for claude, and ChatGPT's apps and plugins for codex. They reach the account owner's mail, files and other services without Huginn's bindings or approvals, so Skírnir turns them off, with `ENABLE_CLAUDEAI_MCP_SERVERS=false` for claude and `--disable apps --disable plugins` for codex. An executor with `account_connectors: true` keeps them; the other harnesses have none and refuse the setting.
 
-agy offers no way to turn a server off for one session: every session loads the servers in `~/.gemini/config/mcp_config.json` and in the working directory's `.agents/mcp_config.json`. Skírnir reads both files first and fails the run while either enables a server that `keep_mcp_servers` does not name. Turn such servers off with `agy mcp disable <name>`, or give agy runs an account whose config holds none.
+agy offers no way to turn a server off for one session: every session loads the servers in `config/mcp_config.json` under its `home` (by default `~/.gemini`) and in the working directory's `.agents/mcp_config.json`. Skírnir reads both files first and fails the run while either enables a server that `keep_mcp_servers` does not name. Turn such servers off with `agy mcp disable <name>`, or give agy runs a `home` of their own whose config holds none, and sign it in once with `agy acp --gemini-dir <home> --login`.
 
 claude needs no list: `--strict-mcp-config` skips every server in the account's and the project's config files. To give a claude run another server, add `"--mcp-config", "<file>"` to `args`. The account's hooks and settings still load; narrow them with `--setting-sources` in `args` if a run must not see them.
 

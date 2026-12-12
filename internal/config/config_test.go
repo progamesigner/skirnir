@@ -42,6 +42,12 @@ func TestExecutorsTakeOnlyWhatTheirHarnessHas(t *testing.T) {
 	refused(t, "huginn: ftp://h/\nexecutors: {c: {harness: codex}}\n", "http or https")
 }
 
+func TestAnAgyExecutorTakesAHome(t *testing.T) {
+	if _, err := Parse([]byte("huginn: http://h/\nexecutors: {a: {harness: agy, home: ~/.gemini-runs}}\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTheRunnerTokenComesFromTheEnvironment(t *testing.T) {
 	c, _ := Parse([]byte(minimal + "token: {value_from: {env: SKIRNIR_TEST_TOKEN}}\n"))
 	t.Setenv("SKIRNIR_TEST_TOKEN", "")
