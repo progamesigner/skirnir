@@ -1,0 +1,387 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/progamesigner/skirnir/internal/huginn"
+	"github.com/progamesigner/skirnir/internal/proc"
+)
+
+var none = claimOptions{}
+
+func TestAFailedTurnReportsWhyAndItsSession(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("a1", object{"prompt": "please fail"}, none), object{
+		"status": "failed", "error": "the model failed",
+		"output": object{"text": "", "session": "fresh-session"},
+	})
+}
+
+func TestAnErrorEventAloneDoesNotFailATurn(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("a2", object{"prompt": "please warn"}, none)["status"], "succeeded")
+}
+
+func TestACancelledJobStopsTheHarnessAndSaysSo(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.cancelAfter = 3
+	started := time.Now()
+	result := e.attempt("a3", object{"prompt": "please hang"}, none)
+	if time.Since(started) > 10*time.Second {
+		t.Fatal("the harness was not stopped")
+	}
+	// NOTE: the session goes back too, so the next turn resumes what this one began
+	same(t, result, object{
+		"status": "failed", "error": "cancelled in Huginn",
+		"output": object{"text": "", "session": "fresh-session"},
+	})
+}
+
+func TestAnAttemptIsStoppedInTimeToReportByItsDeadline(t *testing.T) {
+	e := newEnv(t)
+	defer func(m time.Duration) { Margin = m }(Margin)
+	Margin = 2 * time.Second
+	started := time.Now()
+	result := e.attempt("a4", object{"prompt": "please hang"}, claimOptions{seconds: 10})
+	// NOTE: stopped at the margin, not at the deadline itself
+	if time.Since(started) > 9*time.Second {
+		t.Fatal("stopped too late to report")
+	}
+	same(t, result, object{
+		"status": "failed", "error": "the attempt reached its deadline",
+		"output": object{"text": "", "session": "fresh-session"},
+	})
+}
+
+func TestALostAttemptStopsTheHarnessAndReportsNothing(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.lost = true
+	same(t, e.attempt("a5", object{"prompt": "please hang"}, none), object{})
+}
+
+func TestAJobForAnUnknownExecutorOrWithoutAPromptFails(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("a6", object{"prompt": "x"}, claimOptions{executor: "other"}),
+		object{"status": "failed", "error": "no executor 'other'"})
+	same(t, e.attempt("a7", object{"prompt": " "}, none),
+		object{"status": "failed", "error": "the payload has no prompt"})
+}
+
+func TestEachExecutorContinuesItsOwnSession(t *testing.T) {
+	for sessions, resumed := range map[string]string{"s-codex": "s-codex", "": ""} {
+		e := newEnv(t)
+		mine := object{"claude": "s-claude"}
+		if sessions != "" {
+			mine["codex"] = sessions
+		}
+		// NOTE: `session` is the first executor's; codex takes over here
+		e.attempt("a10", object{"prompt": "more", "session": "s-claude", "sessions": mine}, none)
+		got := args(e.call())
+		found := ""
+		for i, arg := range got {
+			if arg == "resume" {
+				found = got[i+1]
+			}
+		}
+		same(t, found, resumed)
+	}
+}
+
+func TestAPromptLargerThanAnArgumentReachesTheHarness(t *testing.T) {
+	e := newEnv(t)
+	prompt := strings.Repeat("x", 300_000) + " done"
+	result := e.attempt("a8", object{"prompt": prompt}, none)
+	same(t, e.call()["prompt"], AskForFiles+"\n\n"+prompt)
+	same(t, result["status"], "succeeded")
+}
+
+func TestAnEventLineLargerThanAStreamBufferIsRead(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("a9", object{"prompt": "please big"}, none), object{
+		"status": "succeeded", "output": object{"text": strings.Repeat("y", 200_000), "session": "fresh-session"},
+	})
+}
+
+// serve runs the runner until Huginn has the expected results, then stops it.
+func (e *env) serve(expect int, claims ...object) {
+	e.t.Helper()
+	e.huginn.claims, e.huginn.expect = claims, expect
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan struct{})
+	go func() { defer close(served); e.runner("claim_wait: 1").Serve(ctx) }()
+	select {
+	case <-e.huginn.reported:
+	case <-time.After(20 * time.Second):
+		e.t.Fatal("Huginn got too few results")
+	}
+	stop()
+	select {
+	case <-served:
+	case <-time.After(10 * time.Second):
+		e.t.Fatal("serving did not stop")
+	}
+}
+
+func TestServeRunsClaimedJobsAndStopsWhenAsked(t *testing.T) {
+	e := newEnv(t)
+	e.serve(2, claimFor("b1", object{"prompt": "one"}, none), claimFor("b2", object{"prompt": "two"}, none))
+	for id, result := range e.huginn.results {
+		same(t, [2]any{id, result["status"]}, [2]any{id, "succeeded"})
+	}
+}
+
+func TestASpentQuotaIsReportedAsARateLimit(t *testing.T) {
+	for word, retryAfter := range map[string]any{"limit": 7200, "fail": nil} {
+		e := newEnv(t)
+		result := e.attempt("a11", object{"prompt": "please " + word}, none)
+		reason := any(nil)
+		if retryAfter != nil {
+			reason = "rate_limited"
+		}
+		same(t, [2]any{result["reason"], result["retry_after"]}, [2]any{reason, retryAfter})
+	}
+}
+
+func TestASpentQuotaFailsTheAttemptAndClaimsGoOn(t *testing.T) {
+	e := newEnv(t)
+	e.serve(2, claimFor("q1", object{"prompt": "please limit"}, none), claimFor("q2", object{"prompt": "two"}, none))
+	limited := e.huginn.results["q1"]
+	same(t, [3]any{limited["status"], limited["reason"], limited["retry_after"]}, [3]any{"failed", "rate_limited", 7200})
+	// NOTE: Huginn decides what comes next; Skírnir neither retries nor rests the executor
+	turns, _ := os.ReadFile(e.path("work", "turns.log"))
+	same(t, strings.Fields(string(turns)), []string{"limit", "two"})
+	same(t, e.huginn.results["q2"]["status"], "succeeded")
+}
+
+func TestACancelledTurnIsNoRateLimit(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.cancelAfter = 3
+	if _, ok := e.attempt("a12", object{"prompt": "quota please hang"}, none)["reason"]; ok {
+		t.Fatal("a cancelled turn was taken for a spent quota")
+	}
+}
+
+func TestTheLeaseIsKeptWhileTheRunWaitsForItsWorkspace(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	_, release, err := r.spaces.Hold(context.Background(), "conv:busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l1", object{"prompt": "hi"}, claimOptions{key: "conv:busy"})))
+	}()
+	time.Sleep(500 * time.Millisecond)
+	e.huginn.mu.Lock()
+	renewals := e.huginn.renewals
+	e.huginn.mu.Unlock()
+	if renewals < 3 {
+		t.Fatalf("renewed %d times while waiting", renewals)
+	}
+	release()
+	<-done
+	same(t, e.huginn.results["l1"]["status"], "succeeded")
+}
+
+func TestAnAttemptLostWhileItWaitsRunsNothingAndReportsNothing(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	_, release, _ := r.spaces.Hold(context.Background(), "conv:busy")
+	defer release()
+	e.huginn.lost = true
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l2", object{"prompt": "hi"}, claimOptions{key: "conv:busy"})))
+	}()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the lost attempt kept waiting")
+	}
+	same(t, len(e.huginn.results), 0)
+	if e.called() {
+		t.Fatal("a harness ran for a lost attempt")
+	}
+}
+
+func TestAnUnexpectedErrorIsStillReported(t *testing.T) {
+	e := newEnv(t)
+	defer func(r func(context.Context, *huginn.Client, *huginn.Claim, string, *proc.User) (string, error)) {
+		receiveInputs = r
+	}(receiveInputs)
+	receiveInputs = func(context.Context, *huginn.Client, *huginn.Claim, string, *proc.User) (string, error) {
+		return "", errors.New("disk on fire")
+	}
+	same(t, e.attempt("l3", object{"prompt": "hi"}, none), object{"status": "failed", "error": "Skírnir failed: disk on fire"})
+}
+
+func TestAHarnessThatCannotStartFailsTheRun(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	executor := r.config.Executors["claude"]
+	executor.Command = e.path("missing")
+	r.config.Executors["claude"] = executor
+	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l4", object{"prompt": "hi"}, claimOptions{executor: "claude"})))
+	result := e.huginn.results["l4"]
+	same(t, result["status"], "failed")
+	if !strings.Contains(result["error"].(string), "cannot start") {
+		t.Fatal(result["error"])
+	}
+}
+
+func TestALongErrorIsCutToWhatHuginnTakes(t *testing.T) {
+	e := newEnv(t)
+	result := e.attempt("l6", object{"prompt": "please verbose"}, none)
+	reason := result["error"].(string)
+	same(t, [2]any{result["status"], len([]rune(reason))}, [2]any{"failed", errorLimit})
+	if !strings.HasSuffix(reason, " end") {
+		t.Fatal("the end of the error was cut")
+	}
+}
+
+func TestAResultHuginnRefusesIsReportedAsAPlainFailure(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.refuseOutputs = true
+	result := e.attempt("l7", object{"prompt": "hi"}, none)
+	same(t, result["status"], "failed")
+	if !strings.HasPrefix(result["error"].(string), "Huginn refused the result: 422") {
+		t.Fatal(result["error"])
+	}
+}
+
+func TestNoHarnessStartsOnceSkirnirIsStopping(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	stopped := make(chan struct{})
+	close(stopped)
+	r.stopping = stopped
+	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l8", object{"prompt": "hi"}, none)))
+	// NOTE: no reason and no wait, so Huginn offers the run again if attempts remain
+	same(t, e.huginn.results["l8"], object{"status": "failed", "error": ShuttingDown, "retry_after": 0})
+	if e.called() {
+		t.Fatal("a harness started while stopping")
+	}
+}
+
+func TestStoppingSkirnirStopsTheHarnessUnderWay(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	stopping := make(chan struct{})
+	r.stopping = stopping
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l9", object{"prompt": "please hang"}, none)))
+	}()
+	time.Sleep(time.Second)
+	close(stopping)
+	select {
+	case <-done:
+	case <-time.After(Grace + 5*time.Second):
+		t.Fatal("the harness was not stopped")
+	}
+	same(t, e.huginn.results["l9"], object{
+		"status": "failed", "error": ShuttingDown, "retry_after": 0,
+		"output": object{"text": "", "session": "fresh-session"},
+	})
+}
+
+func TestASessionAnOptionParserOrAShellWouldReadIsRefused(t *testing.T) {
+	for _, session := range []string{"--yolo", "a&calc", "x|y", "s 1", "%PATH%"} {
+		e := newEnv(t)
+		same(t, e.attempt("l10", object{"prompt": "hi", "session": session}, none),
+			object{"status": "failed", "error": "invalid session '" + session + "'"})
+	}
+}
+
+func TestAGarbledRenewalDoesNotEndTheRenewals(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.garbled = 2
+	result := e.attempt("l11", object{"prompt": "please slow"}, none)
+	same(t, result["status"], "succeeded")
+	if e.huginn.renewals <= 2 {
+		t.Fatal("renewals stopped after a garbled answer")
+	}
+}
+
+func TestAShortAttemptStillRuns(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("l12", object{"prompt": "hi"}, claimOptions{seconds: 8})["status"], "succeeded")
+}
+
+func steer(id, text string) object {
+	return object{"id": id, "text": text, "created_at": time.Now().Format(time.RFC3339)}
+}
+
+// turns counts the turns the attempt ran, by the sessions codex opened or resumed.
+func (e *env) turns(attempt string) int {
+	log, _ := os.ReadFile(e.path("state", "attempts", attempt+".jsonl"))
+	return strings.Count(string(log), "thread.started")
+}
+
+func TestSteersRunOnceEachInTheSameSessionAndAreAcknowledged(t *testing.T) {
+	// NOTE: a slow turn hears of them while it runs; a quick one when it ends
+	for _, prompt := range []string{"slow", "quick"} {
+		e := newEnv(t)
+		e.huginn.steers = []object{steer("s1", "use tabs"), steer("s2", "and fix the tests")}
+		result := e.attempt("t1", object{"prompt": prompt}, none)
+		seen := e.call()
+		same(t, args(seen)[len(args(seen))-3:], []string{"resume", "fresh-session", "-"})
+		same(t, seen["prompt"], "use tabs\n\nand fix the tests")
+		same(t, result, object{"status": "succeeded", "output": object{"text": "answer to use tabs\n\nand fix the tests", "session": "fresh-session"}})
+		consumed := map[string]bool{}
+		for _, id := range e.huginn.consumed {
+			consumed[id] = true
+		}
+		same(t, consumed, map[string]bool{"s1": true, "s2": true})
+		same(t, e.turns("t1"), 2)
+	}
+}
+
+func TestASteerAfterAFailedTurnIsLeftForTheNextAttempt(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.steers = []object{steer("s1", "use tabs")}
+	result := e.attempt("t2", object{"prompt": "please fail"}, none)
+	same(t, result["status"], "failed")
+	same(t, e.call()["prompt"], AskForFiles+"\n\nplease fail")
+	same(t, len(e.huginn.consumed), 0)
+}
+
+func TestASteerWhoseTurnFailedIsNotAcknowledged(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.steers = []object{steer("s1", "please fail")}
+	result := e.attempt("t3", object{"prompt": "slow"}, none)
+	same(t, result["status"], "failed")
+	// NOTE: the text of the last turn that finished
+	same(t, result["output"], object{"text": "answer to " + AskForFiles + "\n\nslow", "session": "fresh-session"})
+	same(t, len(e.huginn.consumed), 0)
+}
+
+func TestASpentQuotaAfterAFinishedTurnIsNoRateLimit(t *testing.T) {
+	// NOTE: Huginn would run the whole run again elsewhere, repeating the first turn
+	e := newEnv(t)
+	e.huginn.steers = []object{steer("s1", "please limit")}
+	result := e.attempt("t4", object{"prompt": "slow"}, none)
+	same(t, result["status"], "failed")
+	if _, ok := result["reason"]; ok {
+		t.Fatal("reported a rate limit after a finished turn")
+	}
+}
+
+func TestATurnStreamsItsMessagesAndToolCalls(t *testing.T) {
+	e := newEnv(t)
+	e.attempt("s1", object{"prompt": "tool"}, none)
+	same(t, e.huginn.events["s1"], []object{
+		{"seq": 1, "event": "tool", "data": object{"name": "command_execution", "phase": "started"}},
+		{"seq": 2, "event": "tool", "data": object{"name": "command_execution", "phase": "finished"}},
+		{"seq": 3, "event": "progress", "data": object{"text": "answer to " + AskForFiles + "\n\ntool"}},
+	})
+}

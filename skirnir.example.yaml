@@ -1,0 +1,68 @@
+# Where Huginn answers; the attempts API and the worker MCP server sit under it.
+huginn: https://huginn.example.internal
+# This runner's token (Huginn's runners.<name>.token): exactly one of env or file.
+token:
+  value_from:
+    # A file only Skírnir can read keeps the token from the runs; see the README.
+    file: /run/secrets/skirnir/token
+    # env: SKIRNIR_TOKEN
+# Variables harnesses get beyond PATH, HOME, the locale and the like.
+pass_env:
+- GH_TOKEN
+state_dir: ~/.local/state/skirnir
+# Attempts run at once; each holds one harness process.
+concurrency: 1
+# Each workspace key gets a directory here; unset uses <state_dir>/workspaces.
+workspaces: ~/.local/state/skirnir/workspaces
+# A workspace no run has held this long is deleted.
+workspace_idle_days: 14
+# Linux only, with Skírnir started as root: the user harnesses run as.
+# run_as: ubuntu
+
+# One entry per executor name. Huginn treats the name as opaque; this file decides
+# which harness and account it stands for.
+executors:
+  dev-codex:
+    harness: codex
+    # CODEX_HOME for this account; unset uses the harness default (~/.codex).
+    home: ~/.codex
+    # Passed to `codex exec` as given.
+    args:
+    - --dangerously-bypass-approvals-and-sandbox
+    # The MCP server name the run sees for Huginn's worker MCP.
+    mcp_server: huginn
+    # The account's own MCP servers are off in runs; name the ones a run may keep.
+    # Keep none that holds memory or credentials: Huginn lends the agent's own tools.
+    keep_mcp_servers: []
+
+  dev-claude:
+    harness: claude
+    # CLAUDE_CONFIG_DIR for this account; unset uses the harness default (~/.claude).
+    home: ~/.claude
+    # Passed to `claude -p` as given.
+    args:
+    - --permission-mode
+    - bypassPermissions
+
+  dev-copilot:
+    harness: copilot
+    # COPILOT_HOME for this account; unset uses the harness default (~/.copilot).
+    home: ~/.copilot
+    # Passed to `copilot` as given.
+    args:
+    - --allow-all-tools
+
+  dev-opencode:
+    harness: opencode
+    # No `home`: opencode keeps its login and config in the XDG directories.
+    # Passed to `opencode run` as given.
+    args:
+    - --auto
+
+  dev-agy:
+    harness: agy
+    # No `home`: agy keeps its login and config under ~/.gemini. Its runs fail while that
+    # config enables an MCP server not kept here.
+    # Passed to `agy acp` as given.
+    args:
+    - --dangerously-skip-permissions

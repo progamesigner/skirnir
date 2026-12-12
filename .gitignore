@@ -1,0 +1,8 @@
+# Local config & secrets
+.env
+config.yaml
+
+# Build output
+/dist/
+/skirnir
+/skirnir.exe

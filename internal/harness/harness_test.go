@@ -1,0 +1,237 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/progamesigner/skirnir/internal/config"
+	"github.com/progamesigner/skirnir/internal/proc"
+)
+
+func executor(name string) config.Executor {
+	return config.Executor{Harness: name, Command: name, MCPServer: "huginn"}
+}
+
+// fold feeds the lines to a fresh harness and answers its events and outcome.
+func fold(h Harness, lines ...any) ([]Event, Outcome) {
+	var events []Event
+	for _, line := range lines {
+		text, ok := line.(string)
+		if !ok {
+			data, _ := json.Marshal(line)
+			text = string(data)
+		}
+		events = append(events, h.Line(text+"\n")...)
+	}
+	return events, h.Outcome()
+}
+
+type obj = map[string]any
+
+func tools(name string, phases ...string) []Event {
+	var out []Event
+	for _, phase := range phases {
+		out = append(out, tool(name, phase)...)
+	}
+	return out
+}
+
+func check(t *testing.T, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestCodexKeepsTheLastAnswerAndIgnoresNoise(t *testing.T) {
+	completed := func(kind, text string) obj {
+		return obj{"type": "item.completed", "item": obj{"type": kind, "text": text}}
+	}
+	_, outcome := fold(For(executor("codex")), "not json",
+		obj{"type": "thread.started", "thread_id": "t"},
+		completed("agent_message", "a"), completed("reasoning", "r"), completed("agent_message", "b"))
+	check(t, [3]string{outcome.Session, outcome.Text, outcome.Failure}, [3]string{"t", "b", ""})
+}
+
+func TestCodexTellsOfItsMessagesAndTools(t *testing.T) {
+	command := obj{"id": "item_1", "type": "command_execution", "status": "in_progress"}
+	failed := obj{"id": "item_1", "type": "command_execution", "status": "failed"}
+	events, _ := fold(For(executor("codex")),
+		obj{"type": "item.completed", "item": obj{"type": "agent_message", "text": "On it."}},
+		obj{"type": "item.started", "item": command},
+		obj{"type": "item.completed", "item": failed},
+		obj{"type": "item.completed", "item": obj{"type": "reasoning", "text": "hm"}},
+		obj{"type": "item.started", "item": obj{"type": "mcp_tool_call", "tool": "react"}})
+	want := slices.Concat(said("On it."), tools("command_execution", "started", "failed"), tools("react", "started"))
+	check(t, events, want)
+}
+
+func TestClaudePrefersTheResultAndFallsBackToTheStreamedText(t *testing.T) {
+	blocks := []any{obj{"type": "tool_use", "name": "Read"}, obj{"type": "text", "text": "partial"}}
+	_, outcome := fold(For(executor("claude")),
+		obj{"type": "system", "subtype": "init", "session_id": "s"},
+		obj{"type": "assistant", "message": obj{"content": blocks}},
+		obj{"type": "result", "subtype": "error_max_turns", "is_error": true})
+	check(t, [3]string{outcome.Session, outcome.Text, outcome.Failure}, [3]string{"s", "partial", "error_max_turns"})
+}
+
+func TestClaudeTellsOfItsMessagesAndTools(t *testing.T) {
+	use := obj{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": obj{}}
+	result := obj{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": false}
+	events, outcome := fold(For(executor("claude")),
+		obj{"type": "assistant", "message": obj{"content": []any{obj{"type": "thinking"}, use}}},
+		obj{"type": "user", "message": obj{"content": []any{result}}},
+		obj{"type": "assistant", "message": obj{"content": []any{obj{"type": "text", "text": "done"}}}},
+		obj{"type": "result", "result": "done"})
+	check(t, events, slices.Concat(tools("Bash", "started", "finished"), said("done")))
+	check(t, outcome.Text, "done")
+}
+
+func TestCopilotTellsOfItsMessagesAndTools(t *testing.T) {
+	events, _ := fold(For(executor("copilot")),
+		obj{"type": "assistant.message", "data": obj{"content": "", "toolRequests": []any{obj{}}}},
+		obj{"type": "tool.execution_start", "data": obj{"toolCallId": "t", "toolName": "bash"}},
+		obj{"type": "tool.execution_complete", "data": obj{"toolCallId": "t", "success": true}},
+		obj{"type": "assistant.message", "data": obj{"content": "done"}})
+	check(t, events, slices.Concat(tools("bash", "started", "finished"), said("done")))
+}
+
+func TestCopilotAndOpencodeIgnoreNoise(t *testing.T) {
+	for _, name := range []string{"copilot", "opencode"} {
+		_, outcome := fold(For(executor(name)), "not json", "[]")
+		check(t, [2]string{outcome.Session, outcome.Text}, [2]string{"", ""})
+	}
+}
+
+func TestOpencodeTellsOfItsMessagesAndTools(t *testing.T) {
+	state := obj{"status": "error", "error": "rejected"}
+	events, _ := fold(For(executor("opencode")),
+		obj{"type": "text", "part": obj{"type": "text", "text": "Running it."}},
+		obj{"type": "tool_use", "part": obj{"type": "tool", "tool": "shell", "state": state}},
+		obj{"type": "step_finish", "part": obj{"type": "step-finish"}})
+	check(t, events, slices.Concat(said("Running it."), tools("shell", "failed")))
+}
+
+func update(fields obj) obj {
+	return obj{"method": "session/update", "params": obj{"sessionId": "s", "update": fields}}
+}
+
+func TestAgyKeepsTheTextAfterTheLastToolCall(t *testing.T) {
+	_, outcome := fold(For(executor("agy")), "agy acp starting", "[]",
+		update(obj{"sessionUpdate": "agent_message_chunk", "content": obj{"type": "text", "text": "checking"}}),
+		update(obj{"sessionUpdate": "tool_call", "toolCallId": "t"}),
+		update(obj{"sessionUpdate": "agent_message_chunk", "content": obj{"type": "text", "text": "done"}}),
+		obj{"id": 3, "result": obj{"stopReason": "end_turn"}})
+	check(t, [3]string{outcome.Session, outcome.Text, outcome.Failure}, [3]string{"s", "done", ""})
+}
+
+func TestAgyStreamsItsWordsAndTellsOfItsTools(t *testing.T) {
+	events, _ := fold(For(executor("agy")),
+		update(obj{"sessionUpdate": "agent_message_chunk", "content": obj{"type": "text", "text": "Hi"}}),
+		update(obj{"sessionUpdate": "tool_call", "toolCallId": "t", "title": "Read file"}),
+		update(obj{"sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "in_progress"}),
+		update(obj{"sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed"}))
+	want := slices.Concat([]Event{{"delta", obj{"text": "Hi"}}}, tools("Read file", "started", "finished"))
+	check(t, events, want)
+}
+
+func TestAgyTellsNothingOfTheHistoryALoadedSessionReplays(t *testing.T) {
+	// NOTE: a home with no agy config, so launching refuses nothing
+	t.Setenv("HOME", t.TempDir())
+	h := For(executor("agy"))
+	if _, err := h.Launch(context.Background(), Turn{Prompt: "more", Session: "s1", Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	chunk := func(text string) obj {
+		return obj{"method": "session/update", "params": obj{"update": obj{"sessionUpdate": "agent_message_chunk", "content": obj{"text": text}}}}
+	}
+	events, _ := fold(h, obj{"id": 1, "result": obj{"protocolVersion": 1}}, chunk("an old answer"),
+		obj{"id": 2, "result": obj{}}, chunk("new"))
+	check(t, events, []Event{{"delta", obj{"text": "new"}}})
+}
+
+func TestRateLimitReadsTheError(t *testing.T) {
+	seconds := func(n int) *int { return &n }
+	for text, want := range map[string]struct {
+		limited bool
+		after   *int
+	}{
+		"Rate limit reached for requests":           {true, nil},
+		"429 Too Many Requests; try again in 30s":   {true, seconds(30)},
+		"usage limit hit, try again in 1.5 minutes": {true, seconds(90)},
+		"quota exhausted, try again in 30 days":     {true, seconds(LongestRest)},
+		"the model failed":                          {false, nil},
+	} {
+		limited, after := RateLimit(text)
+		if limited != want.limited || !reflect.DeepEqual(after, want.after) {
+			t.Errorf("%q: got %v %v", text, limited, after)
+		}
+	}
+}
+
+func environment(t *testing.T, e config.Executor, turn Turn) map[string]string {
+	t.Helper()
+	launch, err := For(e).Launch(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, entry := range launch.Env {
+		for i := range entry {
+			if entry[i] == '=' {
+				env[entry[:i]] = entry[i+1:]
+				break
+			}
+		}
+	}
+	return env
+}
+
+func TestAHarnessSeesOnlyWhatItNeedsOfTheEnvironment(t *testing.T) {
+	t.Setenv("SLEIPNIR_SECRET", "mine")
+	t.Setenv("GH_TOKEN", "repo-only")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	env := environment(t, executor("claude"), Turn{Token: "attempt-key", Cwd: t.TempDir(), Passed: []string{"GH_TOKEN"}})
+	if _, ok := env["SLEIPNIR_SECRET"]; ok {
+		t.Fatal("a secret of the runner reached the harness")
+	}
+	check(t, [4]string{env["GH_TOKEN"], env["LC_ALL"], env["PATH"], env[JobCredentialEnv]},
+		[4]string{"repo-only", "C.UTF-8", os.Getenv("PATH"), "attempt-key"})
+}
+
+func TestClaudeAIConnectorsStayOnOnlyWhenAsked(t *testing.T) {
+	e := executor("claude")
+	turn := Turn{Cwd: t.TempDir()}
+	check(t, environment(t, e, turn)["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+	e.AccountConnectors = true
+	if _, ok := environment(t, e, turn)["ENABLE_CLAUDEAI_MCP_SERVERS"]; ok {
+		t.Fatal("connectors were turned off")
+	}
+}
+
+func TestAnotherUsersHarnessGetsItsHomeNotTheRunners(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/0")
+	env := environment(t, executor("claude"), Turn{Cwd: t.TempDir(), As: &proc.User{Name: "agent", Home: "/home/agent"}})
+	check(t, [3]string{env["HOME"], env["USER"], env["XDG_RUNTIME_DIR"]}, [3]string{"/home/agent", "agent", ""})
+}
+
+func TestAgyFollowsAnMCPConfigLinkedFromElsewhereWithoutRunAs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	outside := filepath.Join(t.TempDir(), "mcp_config.json")
+	os.WriteFile(outside, []byte(`{"mcpServers": {"mine": {}}}`), 0o644)
+	cwd := t.TempDir()
+	os.Mkdir(filepath.Join(cwd, ".agents"), 0o755)
+	if err := os.Symlink(outside, filepath.Join(cwd, ".agents", "mcp_config.json")); err != nil {
+		t.Skip("cannot make a link here:", err)
+	}
+	_, err := For(executor("agy")).Launch(context.Background(), Turn{Prompt: "hi", Cwd: cwd})
+	if err == nil || !strings.Contains(err.Error(), "'mine'") {
+		t.Fatal(err)
+	}
+}
