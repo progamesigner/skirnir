@@ -113,3 +113,32 @@ func TestASweepDeletesIdleWorkspacesOnly(t *testing.T) {
 	slices.Sort(want)
 	same(t, left, want)
 }
+
+func TestWaitingForInputKeepsTheWorkspaceAndResumesTheReportedSession(t *testing.T) {
+	e := newEnv(t)
+	options := claimOptions{key: "run:review", mode: "isolated"}
+	e.huginn.runStatus = "waiting_for_input"
+	first := e.attempt("wait1", object{"prompt": "ask for the title"}, options)
+	session := first["output"].(object)["session"].(string)
+	cwd := e.call()["cwd"].(string)
+	if session == "" || !exists(cwd) {
+		t.Fatal("waiting for input lost the session or workspace")
+	}
+
+	e.huginn.runStatus = ""
+	answer := "[Answer to \"Title?\": December inventory]"
+	second := e.attempt("wait2", object{
+		"prompt": answer, "interaction_id": "question",
+		"session": session, "sessions": object{"codex": session},
+	}, options)
+	seen := e.call()
+	argv := args(seen)
+	same(t, argv[len(argv)-3:], []string{"resume", session, "-"})
+	same(t, seen["prompt"], answer)
+	same(t, seen["cwd"], cwd)
+	same(t, seen["token"], "token-wait2")
+	same(t, second["status"], "succeeded")
+	if exists(cwd) {
+		t.Fatal("the completed run left its isolated workspace behind")
+	}
+}
