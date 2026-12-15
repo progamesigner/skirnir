@@ -152,3 +152,7 @@ The tests run the runner against a fake Huginn and a fake harness, `internal/run
 ## Releases
 
 Push a `vMAJOR.MINOR.PATCH` tag on a `main` commit, or `vMAJOR.MINOR.PATCH-PRERELEASE` such as `v1.2.0-rc.1` for a prerelease. `release.yaml` refuses a commit not on `main`, builds the binaries, attests them and creates the release with them attached. A prerelease tag makes a GitHub prerelease, which never becomes the latest release. Nobody sees a release before its binaries are attached.
+
+## License
+
+Released under the [MIT License](LICENSE).
