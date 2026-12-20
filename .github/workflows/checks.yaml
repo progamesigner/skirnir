@@ -6,44 +6,24 @@ on:
   push:
     branches:
     - main
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-        - linux/amd64
-        - linux/arm64
-        - darwin/amd64
-        - darwin/arm64
-        - windows/amd64
-        - windows/arm64
-    runs-on: ubuntu-latest
-    env:
-      CGO_ENABLED: 0
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      with:
-        go-version-file: go.mod
-    - run: echo "GOOS=${TARGET%/*}" >> "$GITHUB_ENV" && echo "GOARCH=${TARGET#*/}" >> "$GITHUB_ENV"
-      env:
-        TARGET: ${{ matrix.target }}
-    - run: go build -trimpath -o /dev/null ./cmd/skirnir
-    - run: go vet ./...
-
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: progamesigner/workflow-validator-action@89f560e6e35bd742b601428af354acb453ee93d5 # v1.0.0
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
@@ -54,6 +34,7 @@ jobs:
     - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
   test:
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,11 +42,42 @@ jobs:
         - ubuntu-latest
         - macos-latest
         - windows-latest
-    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
     # NOTE: the race detector needs cgo, which Windows runners lack
     - run: go test ${{ runner.os != 'Windows' && '-race' || '' }} ./...
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+        - linux/amd64
+        - linux/arm64
+        - darwin/amd64
+        - darwin/arm64
+        - windows/amd64
+        - windows/arm64
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: 0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - run: echo "GOOS=${TARGET%/*}" >> "$GITHUB_ENV" && echo "GOARCH=${TARGET#*/}" >> "$GITHUB_ENV"
+      env:
+        TARGET: ${{ matrix.target }}
+    - name: Build with the product version
+      run: go build -trimpath -ldflags "-s -w -X main.version=v$(cat VERSION)" -o /dev/null ./cmd/skirnir
+    - run: go vet ./...

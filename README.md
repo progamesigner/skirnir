@@ -137,7 +137,7 @@ claude needs no list: `--strict-mcp-config` skips every server in the account's 
 
 ## Development
 
-`checks.yaml` runs these: every pre-commit hook in one step, and the tests on Linux, macOS and Windows. `.pre-commit-config.yaml` pins yamlfmt, golangci-lint and actionlint, the last two through `go run`, and `.golangci.yaml` says which linters run.
+`checks.yaml` runs these: every pre-commit hook in one step, and the tests on Linux, macOS and Windows. `.pre-commit-config.yaml` pins yamlfmt and golangci-lint, the latter through `go run`, and `.golangci.yaml` says which linters run.
 
 ```sh
 go test -race ./...
@@ -151,7 +151,7 @@ The tests run the runner against a fake Huginn and a fake harness, `internal/run
 
 ## Releases
 
-Push a `vMAJOR.MINOR.PATCH` tag on a `main` commit, or `vMAJOR.MINOR.PATCH-PRERELEASE` such as `v1.2.0-rc.1` for a prerelease. `release.yaml` refuses a commit not on `main`, builds the binaries, attests them and creates the release with them attached. A prerelease tag makes a GitHub prerelease, which never becomes the latest release. Nobody sees a release before its binaries are attached.
+The root `VERSION` file is the product version used by `make build` and CI binary stamps. Update it before pushing a matching `vMAJOR.MINOR.PATCH` tag, or `vMAJOR.MINOR.PATCH-PRERELEASE` such as `v1.2.0-rc.1`. `release.yaml` checks the tag format and exact version match, and requires successful `main` push checks for the same commit. It then builds the binaries, attests them and creates the release with them attached. A prerelease tag makes a GitHub prerelease, which never becomes the latest release. Nobody sees a release before its binaries are attached.
 
 ## License
 

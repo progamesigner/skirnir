@@ -1,13 +1,6 @@
 repos:
 - repo: local
   hooks:
-  - id: actionlint
-    name: actionlint
-    entry: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-    language: system
-    files: ^\.github/workflows/
-    pass_filenames: false
-
   - id: go-mod-tidy
     name: go-mod-tidy
     entry: go mod tidy -diff
