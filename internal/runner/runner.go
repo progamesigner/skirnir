@@ -27,8 +27,12 @@ import (
 const (
 	// ShuttingDown says why a harness stops when Skírnir is told to; Huginn may try again.
 	ShuttingDown = "Skírnir is shutting down"
+	// PastDeadline says a harness stops because its attempt has no time left.
+	PastDeadline = "the attempt reached its deadline"
 	// Huginn's limit for a result's error, in characters.
-	errorLimit   = 4000
+	errorLimit = 4000
+	// How much of an error goes into the sentence that says work was cut off.
+	whyLimit     = 200
 	reportTries  = 8
 	firstBackoff = time.Second
 	lastBackoff  = time.Minute
@@ -293,6 +297,20 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 			}
 			return result
 		}
+		cut := stopped == ShuttingDown || stopped == PastDeadline
+		broke := stopped == "" && (code != 0 || outcome.Failure != "")
+		if outcome.Answer != nil && (cut || broke) {
+			// NOTE: background work keeps claude after it answers, and may wake it for a turn that fails
+			why := reasonOf(executor, outcome, code, stopped)
+			h.log.Warn("the harness did not end well after its answer", "error", why)
+			outcome.Text = *outcome.Answer
+			if outcome.Unfinished {
+				why = start(strings.Join(strings.Fields(why), " "), whyLimit)
+				outcome.Text = join(outcome.Text, "The work after this answer was cut off: "+strings.TrimSuffix(why, ".")+".")
+			}
+			h.steering.finish()
+			return huginn.Result{Status: "succeeded", Output: output(outcome)}
+		}
 		if stopped == "" && code == 0 && outcome.Failure == "" {
 			finished = &outcome
 			h.steering.finish()
@@ -316,9 +334,14 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 	}
 }
 
+// reasonOf says why a harness did not end well.
+func reasonOf(executor config.Executor, outcome harness.Outcome, code int, stopped string) string {
+	return first(stopped, outcome.Failure, outcome.LastError, fmt.Sprintf("%s exited with %d", executor.Harness, code))
+}
+
 // failure is the result of a turn that did not finish, after the turns that did.
 func (r *Runner) failure(executor config.Executor, outcome harness.Outcome, finished *harness.Outcome, code int, stopped string) huginn.Result {
-	reason := first(stopped, outcome.Failure, outcome.LastError, fmt.Sprintf("%s exited with %d", executor.Harness, code))
+	reason := reasonOf(executor, outcome, code, stopped)
 	result := failed(reason)
 	// NOTE: the session holds whatever the turn did, so the next turn resumes it
 	session, text := outcome.Session, outcome.Text
@@ -422,7 +445,7 @@ func (r *Runner) run(ctx context.Context, h *held, turnHarness harness.Harness, 
 	select {
 	case <-exited:
 	default:
-		stopped = first(r.stopped(h), "the attempt reached its deadline")
+		stopped = first(r.stopped(h), PastDeadline)
 	}
 	// NOTE: whatever ended the attempt, the harness and all it started must not outlive it
 	group.Stop()
@@ -495,7 +518,7 @@ func (r *Runner) stopped(h *held) string {
 	default:
 	}
 	if r.left(h) <= 0 {
-		return "the attempt reached its deadline"
+		return PastDeadline
 	}
 	return ""
 }
@@ -560,6 +583,14 @@ func clip(reason string) string {
 	}
 	runes := []rune(reason)
 	return "…" + string(runes[len(runes)-errorLimit+1:])
+}
+
+// start is the beginning of a long text.
+func start(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	return string([]rune(text)[:limit-1]) + "…"
 }
 
 // sessionOf is the session this executor's harness left in the conversation, if any.

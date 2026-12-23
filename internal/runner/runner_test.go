@@ -58,6 +58,53 @@ func TestAnAttemptIsStoppedInTimeToReportByItsDeadline(t *testing.T) {
 	})
 }
 
+func TestAnAnswerCountsThoughItsHarnessStaysForBackgroundWork(t *testing.T) {
+	defer func(m time.Duration) { Margin = m }(Margin)
+	Margin = 2 * time.Second
+	for _, executor := range []string{"claude", "codex"} {
+		answer := func(why string) object {
+			text := "answer to " + AskForFiles + "\n\nplease stay"
+			// NOTE: only claude was at work again; codex had merely not exited yet
+			if executor == "claude" {
+				text += "\n\nThe work after this answer was cut off: " + why + "."
+			}
+			return object{"status": "succeeded", "output": object{"text": text, "session": "fresh-session"}}
+		}
+		e := newEnv(t)
+		same(t, e.attempt("d1", object{"prompt": "please stay"}, claimOptions{executor: executor, seconds: 8}), answer(PastDeadline))
+
+		// NOTE: told to stop, Skírnir must not offer the finished turn to a runner again
+		e = newEnv(t)
+		r := e.runner()
+		stopping := make(chan struct{})
+		r.stopping = stopping
+		go func() {
+			for !exists(e.path("work", "stayed")) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			time.Sleep(200 * time.Millisecond)
+			close(stopping)
+		}()
+		r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("d2", object{"prompt": "please stay"}, claimOptions{executor: executor})))
+		same(t, e.huginn.results["d2"], answer(ShuttingDown))
+	}
+}
+
+func TestAnAnswerCountsThoughALaterTurnOfItsHarnessFails(t *testing.T) {
+	e := newEnv(t)
+	// NOTE: a rate limit reported here would have another executor do the answered turn again
+	same(t, e.attempt("d4", object{"prompt": "please relapse"}, claimOptions{executor: "claude"}),
+		object{"status": "succeeded", "output": object{"text": "answer to " + AskForFiles + "\n\nplease relapse" +
+			"\n\nThe work after this answer was cut off: You've hit your limit.", "session": "fresh-session"}})
+}
+
+func TestACancelledRunFailsThoughItsHarnessHadAnswered(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.cancelAfter = 20
+	result := e.attempt("d3", object{"prompt": "please stay"}, claimOptions{executor: "claude"})
+	same(t, [2]any{result["status"], result["error"]}, [2]any{"failed", "cancelled in Huginn"})
+}
+
 func TestALostAttemptStopsTheHarnessAndReportsNothing(t *testing.T) {
 	e := newEnv(t)
 	e.huginn.lost = true

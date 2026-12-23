@@ -80,6 +80,8 @@ func (c *Codex) Line(line string) []Event {
 		if thread, ok := str(found["thread_id"]); ok {
 			c.outcome.Session = thread
 		}
+	case "turn.completed":
+		c.outcome.answered()
 	case "turn.failed":
 		c.outcome.Failure = text(object(found["error"])["message"], "the turn failed")
 	case "error":

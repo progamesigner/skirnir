@@ -77,6 +77,10 @@ type Event struct {
 type Outcome struct {
 	Session string
 	Text    string
+	// The text of the last turn the harness said it finished; it may stay for background work.
+	Answer *string
+	// It left work open with that answer, or has begun another turn since.
+	Unfinished bool
 	// Set only when the turn itself failed; errors alone may precede a success.
 	Failure   string
 	LastError string
@@ -84,6 +88,12 @@ type Outcome struct {
 	RateLimited bool
 	// Seconds until the quota is back, when the harness says.
 	RetryAfter *int
+}
+
+// answered notes that the harness said its turn finished, with the text so far.
+func (o *Outcome) answered() {
+	text := o.Text
+	o.Answer = &text
 }
 
 type Launch struct {
@@ -111,7 +121,7 @@ func For(e config.Executor) Harness {
 	case "codex":
 		return &Codex{b}
 	case "claude":
-		return &Claude{b}
+		return &Claude{base: b}
 	case "copilot":
 		return &Copilot{b}
 	case "opencode":

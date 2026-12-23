@@ -225,6 +225,8 @@ func (a *Agy) Line(line string) []Event {
 			a.finished = true
 			if reason != "end_turn" {
 				a.outcome.Failure = "agy stopped the turn: " + text(reason, "")
+			} else {
+				a.outcome.answered()
 			}
 		} else {
 			// NOTE: a loaded session replays its history before this answer

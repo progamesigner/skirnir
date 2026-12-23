@@ -8,7 +8,11 @@ import (
 )
 
 // Claude runs `claude -p --output-format stream-json`, with only Huginn's MCP server.
-type Claude struct{ base }
+type Claude struct {
+	base
+	// How many background tasks it said are open.
+	background int
+}
 
 func (c *Claude) Launch(_ context.Context, turn Turn) (Launch, error) {
 	env := c.env(turn)
@@ -59,6 +63,12 @@ func (c *Claude) Line(line string) []Event {
 	// NOTE: tool results come back in user messages, the answer in assistant ones
 	events := c.blocks(list(object(event["message"])["content"]), kind == "assistant")
 	switch kind {
+	case "system":
+		if event["subtype"] == "background_tasks_changed" {
+			c.background = len(list(event["tasks"]))
+		}
+	case "assistant":
+		c.outcome.Unfinished = c.outcome.Answer != nil
 	case "rate_limit_event":
 		info := object(event["rate_limit_info"])
 		if info["status"] == "rejected" {
@@ -73,8 +83,12 @@ func (c *Claude) Line(line string) []Event {
 			if result, ok := str(event["result"]); ok {
 				c.outcome.Text = result
 			}
+			c.outcome.answered()
+			// NOTE: judged now, for claude ends its tasks and reports none once told to stop
+			c.outcome.Unfinished = c.background > 0
 			return events
 		}
+		c.outcome.Unfinished = c.outcome.Answer != nil
 		detail := event["result"]
 		if errors := list(event["errors"]); len(errors) > 0 {
 			parts := make([]string, len(errors))

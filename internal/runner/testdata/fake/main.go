@@ -188,6 +188,9 @@ func codex() {
 	}
 	message("answer to " + prompt)
 	emit(map[string]any{"type": "turn.completed", "usage": map[string]any{}})
+	if mode == "stay" {
+		stay()
+	}
 }
 
 // command runs a shell command as claude does, in a session of its own, and records a pid.
@@ -198,6 +201,12 @@ func command(line string, output io.Writer) {
 	if err := shell.Run(); err != nil {
 		panic(err)
 	}
+}
+
+// stay keeps the harness running after its answer, as background work does.
+func stay() {
+	os.WriteFile(record("stayed"), nil, 0o644)
+	time.Sleep(60 * time.Second)
 }
 
 func claude() {
@@ -229,6 +238,19 @@ func claude() {
 		os.Exit(1)
 	}
 	result(map[string]any{"subtype": "success", "is_error": false, "result": "answer to " + prompt})
+	if mode == "relapse" {
+		// NOTE: background work that ends wakes claude for another turn, which fails here
+		info := map[string]any{"status": "rejected", "resetsAt": time.Now().Unix() + 600}
+		emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": info, "session_id": session})
+		result(map[string]any{"subtype": "error_during_execution", "is_error": true, "result": "You've hit your limit"})
+		os.Exit(1)
+	}
+	if mode == "stay" {
+		// NOTE: background work that ends wakes claude for another turn, cut short here
+		text["text"] = "looking at what came back"
+		emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"content": []any{text}}})
+		stay()
+	}
 }
 
 func copilot() {

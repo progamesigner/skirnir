@@ -101,6 +101,9 @@ func (c *Copilot) Line(line string) []Event {
 		if session, ok := str(found["sessionId"]); ok {
 			c.outcome.Session = session
 		}
+		if found["exitCode"] == 0.0 {
+			c.outcome.answered()
+		}
 	}
 	return nil
 }

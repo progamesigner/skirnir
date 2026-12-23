@@ -81,6 +81,33 @@ func TestClaudePrefersTheResultAndFallsBackToTheStreamedText(t *testing.T) {
 	check(t, [3]string{outcome.Session, outcome.Text, outcome.Failure}, [3]string{"s", "partial", "error_max_turns"})
 }
 
+func TestClaudeLeavesWorkUnfinishedWithAnOpenTaskOrALaterTurn(t *testing.T) {
+	tasks := func(open ...any) obj {
+		return obj{"type": "system", "subtype": "background_tasks_changed", "tasks": append([]any{}, open...)}
+	}
+	answer := obj{"type": "result", "subtype": "success", "is_error": false, "result": "done"}
+	limit := obj{"type": "result", "is_error": true, "result": "You've hit your limit"}
+	turn := obj{"type": "assistant", "message": obj{"content": []any{obj{"type": "text", "text": "looking"}}}}
+	for name, c := range map[string]struct {
+		lines      []any
+		unfinished bool
+	}{
+		"nothing was open":         {[]any{turn, answer}, false},
+		"the task ended before":    {[]any{tasks("t"), tasks(), answer}, false},
+		"a task was open":          {[]any{tasks("t"), answer}, true},
+		"stopped, claude ended it": {[]any{tasks("t"), answer, tasks()}, true},
+		"the task woke claude":     {[]any{tasks("t"), answer, tasks(), turn}, true},
+		"the later turn answered":  {[]any{tasks("t"), answer, tasks(), turn, answer}, false},
+		"the later turn failed":    {[]any{answer, limit}, true},
+		"the only turn failed":     {[]any{turn, limit}, false},
+	} {
+		_, outcome := fold(For(executor("claude")), c.lines...)
+		if outcome.Unfinished != c.unfinished {
+			t.Errorf("%s: unfinished is %t", name, outcome.Unfinished)
+		}
+	}
+}
+
 func TestClaudeTellsOfItsMessagesAndTools(t *testing.T) {
 	use := obj{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": obj{}}
 	result := obj{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": false}
