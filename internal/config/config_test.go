@@ -33,6 +33,16 @@ func TestAKeyTheConfigDoesNotKnowIsRefused(t *testing.T) {
 	refused(t, minimal+"credential_env: X\n", "credential_env")
 }
 
+func TestALeaseOutlivesAMissedRenewal(t *testing.T) {
+	// NOTE: a lease lasts 90 seconds in Huginn
+	for _, every := range []string{"0", "31", "120"} {
+		refused(t, minimal+"renew_every: "+every+"\n", "renew_every")
+	}
+	if _, err := Parse([]byte(minimal + "renew_every: 30\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExecutorsTakeOnlyWhatTheirHarnessHas(t *testing.T) {
 	refused(t, "huginn: http://h/\nexecutors: {o: {harness: opencode, home: ~/.config/opencode}}\n", "takes no home")
 	refused(t, "huginn: http://h/\nexecutors: {o: {harness: opencode, account_connectors: true}}\n", "has no account connectors")

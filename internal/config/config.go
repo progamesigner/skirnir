@@ -147,8 +147,11 @@ func (c *Config) check() error {
 		return errors.New("concurrency must be 1 to 16")
 	case c.ClaimWait < 1 || c.ClaimWait > 30:
 		return errors.New("claim_wait must be 1 to 30")
-	case c.RenewEvery <= 0 || c.EventsEvery <= 0:
-		return errors.New("renew_every and events_every must be above 0")
+	case c.RenewEvery <= 0 || c.RenewEvery > 30:
+		// NOTE: Huginn's lease lasts 90 seconds, and must outlive a missed renewal
+		return errors.New("renew_every must be above 0 and at most 30")
+	case c.EventsEvery <= 0:
+		return errors.New("events_every must be above 0")
 	case c.RunAs != "" && runtime.GOOS != "linux":
 		return errors.New("run_as works on Linux only; elsewhere run Skírnir as its own user")
 	case len(c.Executors) == 0:
