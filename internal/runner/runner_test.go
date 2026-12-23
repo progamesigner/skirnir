@@ -30,7 +30,7 @@ func TestAnErrorEventAloneDoesNotFailATurn(t *testing.T) {
 
 func TestACancelledJobStopsTheHarnessAndSaysSo(t *testing.T) {
 	e := newEnv(t)
-	e.huginn.cancelAfter = 3
+	e.huginn.cancelWhen = e.printed("a3", "thread.started")
 	started := time.Now()
 	result := e.attempt("a3", object{"prompt": "please hang"}, none)
 	if time.Since(started) > 10*time.Second {
@@ -101,7 +101,7 @@ func TestAnAnswerCountsThoughALaterTurnOfItsHarnessFails(t *testing.T) {
 
 func TestACancelledRunFailsThoughItsHarnessHadAnswered(t *testing.T) {
 	e := newEnv(t)
-	e.huginn.cancelAfter = 20
+	e.huginn.cancelWhen = e.printed("d3", "looking at what came back")
 	result := e.attempt("d3", object{"prompt": "please stay"}, claimOptions{executor: "claude"})
 	same(t, [2]any{result["status"], result["error"]}, [2]any{"failed", "cancelled in Huginn"})
 }
@@ -188,7 +188,7 @@ func TestALostSessionIsAPlainFailureWhenStoppedOrNeverGiven(t *testing.T) {
 		object{"status": "failed", "error": "Error: thread/resume: thread/resume failed: no rollout found for thread id fresh-session (code -32600)"})
 	// NOTE: codex takes a while to exit after it refused, so a cancellation can come first
 	e = newEnv(t)
-	e.huginn.cancelAfter = 20
+	e.huginn.cancelWhen = e.printed("a16", "no rollout found")
 	same(t, e.attempt("a16", object{"prompt": "please stay", "session": "gone"}, none),
 		object{"status": "failed", "error": "cancelled in Huginn"})
 }
@@ -261,7 +261,7 @@ func TestASpentQuotaFailsTheAttemptAndClaimsGoOn(t *testing.T) {
 
 func TestACancelledTurnIsNoRateLimit(t *testing.T) {
 	e := newEnv(t)
-	e.huginn.cancelAfter = 3
+	e.huginn.cancelWhen = e.printed("a12", "thread.started")
 	if _, ok := e.attempt("a12", object{"prompt": "quota please hang"}, none)["reason"]; ok {
 		t.Fatal("a cancelled turn was taken for a spent quota")
 	}

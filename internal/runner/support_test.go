@@ -68,11 +68,13 @@ type fakeHuginn struct {
 	claims []object
 	// Renewals from which on the run counts as cancelled; 0 never.
 	cancelAfter int
-	lost        bool
-	renewals    int
-	results     map[string]object
-	expect      int
-	reported    chan struct{}
+	// Asked on every renewal; the run counts as cancelled once it answers true.
+	cancelWhen func() bool
+	lost       bool
+	renewals   int
+	results    map[string]object
+	expect     int
+	reported   chan struct{}
 	// What becomes of the run; empty ends it with the attempt's status.
 	runStatus string
 	blobs     map[string]string
@@ -188,7 +190,7 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(200, object{
 			"lease_until": time.Now().Add(90 * time.Second).Format(time.RFC3339Nano),
-			"cancelled":   f.cancelAfter > 0 && f.renewals >= f.cancelAfter,
+			"cancelled":   f.cancelAfter > 0 && f.renewals >= f.cancelAfter || f.cancelWhen != nil && f.cancelWhen(),
 			"steers":      steers,
 		})
 	default:
@@ -374,6 +376,14 @@ func (e *env) attempt(id string, payload object, o claimOptions) object {
 		return result
 	}
 	return object{}
+}
+
+// printed says whether the attempt's harness has printed the text yet.
+func (e *env) printed(attempt, text string) func() bool {
+	return func() bool {
+		log, _ := os.ReadFile(e.path("state", "attempts", attempt+".jsonl"))
+		return strings.Contains(string(log), text)
+	}
 }
 
 // call is what the fake harness last saw: its arguments, prompt and environment.

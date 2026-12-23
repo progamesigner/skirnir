@@ -153,7 +153,7 @@ func TestAClaudeThatCannotStartReportsWhatItPrinted(t *testing.T) {
 
 func TestACancelledClaudeTurnKeepsItsSession(t *testing.T) {
 	e := newEnv(t)
-	e.huginn.cancelAfter = 3
+	e.huginn.cancelWhen = e.printed("d5", "working on it")
 	same(t, e.attempt("d5", object{"prompt": "please hang"}, claimOptions{executor: "claude"}), object{
 		"status": "failed", "error": "cancelled in Huginn", "output": object{"text": "working on it", "session": "fresh-session"},
 	})
@@ -311,7 +311,7 @@ func TestAgyPermissionRequestsAreRejected(t *testing.T) {
 
 func TestACancelledAgyTurnKeepsItsSession(t *testing.T) {
 	e := agyEnv(t)
-	e.huginn.cancelAfter = 3
+	e.huginn.cancelWhen = e.printed("g6", "working on it")
 	same(t, e.attempt("g6", object{"prompt": "please hang"}, claimOptions{executor: "agy"}), object{
 		"status": "failed", "error": "cancelled in Huginn", "output": object{"text": "working on it", "session": "fresh-session"},
 	})

@@ -27,7 +27,10 @@ func TestWhatLeftTheHarnessGroupIsStoppedToo(t *testing.T) {
 func TestACommandInASessionOfItsOwnIsStoppedWithTheHarness(t *testing.T) {
 	onLinux(t)
 	e := newEnv(t)
-	e.huginn.cancelAfter = 20
+	e.huginn.cancelWhen = func() bool {
+		pid, _ := os.ReadFile(e.path("work", "linger.pid"))
+		return len(pid) > 0
+	}
 	same(t, e.attempt("l16", object{"prompt": "please busy"}, none)["error"], "cancelled in Huginn")
 	if alive(e.left()) {
 		t.Fatal("a command survived the harness that ran it")
