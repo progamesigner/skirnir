@@ -26,6 +26,7 @@ Skírnir does not have a finished turn done twice. It asks Huginn to try again, 
 | Skírnir was told to stop before any turn finished | failed, `retry_after: 0`, with the session if the harness opened one |
 | Skírnir was told to stop after a turn finished | failed without `retry_after`, since doing the run again would repeat that turn |
 | The account ran out of quota before any turn finished | failed, `reason: "rate_limited"`; see [Spent quota](#spent-quota) |
+| The harness did not know the session to continue before any turn finished | failed, `reason: "session_lost"`; see [Lost session](#lost-session) |
 | The harness answered and was then cut off | succeeded with that answer; see [Stopping the harness](#stopping-the-harness) |
 | Anything else failed | failed, with the reason |
 
@@ -49,6 +50,12 @@ The harness runs in the run's workspace, in its own process group (a Job Object 
 ## The result
 
 A succeeded attempt reports `{"text": <the agent's last message>, "session": <session id>}`. A failed one reports why the harness says the turn failed, or else the last error it reported, or else its exit code. An error longer than 4000 characters keeps its end. A failed attempt also reports the output once the harness has opened a session, but Huginn keeps a session only from a run that succeeded, so the chat's next turn resumes the one before the failure.
+
+### Lost session
+
+When the harness says it does not know the session it was to continue, for example because its files were deleted, the failed result carries `reason: "session_lost"`, so Huginn can run the job again in a new session. Skírnir says so only when this ended the attempt's first turn, before the agent did anything. It sends no files with that result: what an earlier turn left in `outbox/` goes with the next attempt. A Huginn that does not know the reason gets the same failure without it.
+
+opencode refuses no session: it would open an empty one under the unknown id and go on without the history. Skírnir therefore looks the session up with `opencode session export` before each turn that continues one, which costs one more short start of opencode. Only the answer "Session not found" counts; if the lookup fails in another way, the turn runs as usual.
 
 ### Spent quota
 
