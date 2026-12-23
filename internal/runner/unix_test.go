@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -15,17 +16,67 @@ import (
 )
 
 func TestWhatTheHarnessLeftRunningIsStoppedWithIt(t *testing.T) {
+	leavesNothingRunning(t, "linger")
+}
+
+func TestWhatLeftTheHarnessGroupIsStoppedToo(t *testing.T) {
+	onLinux(t)
+	leavesNothingRunning(t, "detach")
+}
+
+func TestACommandInASessionOfItsOwnIsStoppedWithTheHarness(t *testing.T) {
+	onLinux(t)
+	e := newEnv(t)
+	e.huginn.cancelAfter = 20
+	same(t, e.attempt("l16", object{"prompt": "please busy"}, none)["error"], "cancelled in Huginn")
+	if alive(e.left()) {
+		t.Fatal("a command survived the harness that ran it")
+	}
+}
+
+func TestWhatWasDetachedOnPurposeOutlivesTheTurn(t *testing.T) {
+	onLinux(t)
+	e := newEnv(t)
+	same(t, e.attempt("l17", object{"prompt": "please daemon"}, none)["status"], "succeeded")
+	pid := e.left()
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	if !alive(pid) {
+		t.Fatal("a daemon ended with the turn that started it")
+	}
+}
+
+func onLinux(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("only Linux shows what a process inherited")
+	}
+}
+
+// left is the process the fake harness left running.
+func (e *env) left() int {
+	data, _ := os.ReadFile(e.path("work", "linger.pid"))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		e.t.Fatal("the harness left no process:", err)
+	}
+	return pid
+}
+
+func alive(pid int) bool {
+	time.Sleep(100 * time.Millisecond)
+	return syscall.Kill(pid, 0) == nil
+}
+
+func leavesNothingRunning(t *testing.T, mode string) {
+	t.Helper()
 	e := newEnv(t)
 	started := time.Now()
-	result := e.attempt("l5", object{"prompt": "please linger"}, none)
+	result := e.attempt("l5", object{"prompt": "please " + mode}, none)
 	same(t, result["status"], "succeeded")
 	if time.Since(started) >= Grace {
 		t.Fatal("waited on the output a leftover process held")
 	}
-	data, _ := os.ReadFile(e.path("work", "linger.pid"))
-	pid, _ := strconv.Atoi(string(data))
-	time.Sleep(100 * time.Millisecond)
-	if err := syscall.Kill(pid, 0); err == nil {
+	if alive(e.left()) {
 		t.Fatal("what the harness left running survived it")
 	}
 }

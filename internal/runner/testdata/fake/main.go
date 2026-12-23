@@ -19,6 +19,9 @@ var args = os.Args[1:]
 
 func main() {
 	if len(args) > 0 && args[0] == "__sleep" {
+		if len(args) > 1 {
+			os.WriteFile(args[1], fmt.Append(nil, os.Getpid()), 0o644)
+		}
 		time.Sleep(30 * time.Second)
 		return
 	}
@@ -151,6 +154,12 @@ func codex() {
 			panic(err)
 		}
 		os.WriteFile(record("linger.pid"), fmt.Appendf(nil, "%d", child.Process.Pid), 0o644)
+	case "detach":
+		command(`"$0" __sleep & echo $! > "$1"`, os.Stdout)
+	case "daemon":
+		command(`setsid "$0" __sleep "$1" & until [ -s "$1" ]; do sleep 0.01; done`, nil)
+	case "busy":
+		command(`echo $$ > "$1"; exec "$0" __sleep`, nil)
 	case "locked":
 		os.MkdirAll("outbox", 0o755)
 		os.WriteFile("outbox/secret.txt", []byte("no"), 0o644)
@@ -179,6 +188,16 @@ func codex() {
 	}
 	message("answer to " + prompt)
 	emit(map[string]any{"type": "turn.completed", "usage": map[string]any{}})
+}
+
+// command runs a shell command as claude does, in a session of its own, and records a pid.
+func command(line string, output io.Writer) {
+	self, _ := os.Executable()
+	shell := exec.Command("setsid", "sh", "-c", line, self, record("linger.pid"))
+	shell.Stdout = output
+	if err := shell.Run(); err != nil {
+		panic(err)
+	}
 }
 
 func claude() {

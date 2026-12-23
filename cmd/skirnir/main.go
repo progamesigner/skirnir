@@ -111,7 +111,12 @@ func serve(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// NOTE: a closed terminal would leave harnesses running alone; under nohup Skírnir goes on
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	log.Info("serving", "huginn", c.BaseURL(), "executors", len(c.Executors), "version", versionOf())
 	runner.New(c, huginn.New(c.BaseURL(), token), owner, log).Serve(ctx)
