@@ -345,6 +345,8 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 				result.Output = output(*finished)
 			} else if errors.As(err, &cannot) && cannot.Retry {
 				result.RetryAfter = new(int)
+			} else if cannot != nil && cannot.SessionLost {
+				result.Reason = sessionLost
 			}
 			return result
 		}

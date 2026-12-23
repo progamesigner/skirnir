@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 const opencodeConfigEnv = "OPENCODE_CONFIG_CONTENT"
@@ -34,6 +35,9 @@ func (o *Opencode) Launch(ctx context.Context, turn Turn) (Launch, error) {
 	for _, name := range names {
 		servers[name] = map[string]any{"disabled": true}
 	}
+	if err := o.refuseLostSession(ctx, turn, env); err != nil {
+		return Launch{}, err
+	}
 	config, err := json.Marshal(map[string]any{"mcp": map[string]any{"servers": servers}})
 	if err != nil {
 		return Launch{}, err
@@ -46,6 +50,21 @@ func (o *Opencode) Launch(ctx context.Context, turn Turn) (Launch, error) {
 		argv = append(argv, "--session", turn.Session)
 	}
 	return Launch{argv, environ(env)}, nil
+}
+
+// refuseLostSession fails a turn whose session opencode would replace with an empty one.
+func (o *Opencode) refuseLostSession(ctx context.Context, turn Turn, env map[string]string) error {
+	if turn.Session == "" {
+		return nil
+	}
+	// NOTE: --sanitize leaves the transcript out, which may be large
+	_, err := o.listJSON(ctx, turn, env, "session", "export", turn.Session, "--sanitize", "--standalone")
+	gone := "Session not found: " + turn.Session
+	// NOTE: any other error says nothing of the session, and the turn itself will show it
+	if err != nil && strings.Contains(err.Error(), gone) {
+		return &Error{Message: gone, SessionLost: true}
+	}
+	return nil
 }
 
 // accountServers answers the MCP servers any config source of the account or project defines.

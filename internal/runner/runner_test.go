@@ -146,6 +146,8 @@ func TestASessionTheHarnessLostIsReportedSoTheRunCanBeginAgain(t *testing.T) {
 		"claude":  "No conversation found with session ID: gone",
 		"copilot": "Error: No session, task, or name matched 'gone'.",
 		"agy":     "Session not found: gone",
+		// NOTE: opencode would open an empty session instead, so Skírnir asks it first
+		"opencode": "Session not found: gone",
 	} {
 		e := agyEnv(t)
 		o := claimOptions{executor: name, key: "conv:lost"}

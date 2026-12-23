@@ -47,6 +47,8 @@ type Error struct {
 	Message string
 	// The harness had not started, so trying the run again repeats nothing.
 	Retry bool
+	// The harness knows no session of the id it was to continue.
+	SessionLost bool
 }
 
 func (e *Error) Error() string { return e.Message }

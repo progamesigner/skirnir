@@ -244,6 +244,12 @@ func TestAnOpencodeTurnWithASessionResumesIt(t *testing.T) {
 	same(t, result["output"], object{"text": "answer to more", "session": "s1"})
 }
 
+func TestAnOpencodeSessionThatCannotBeLookedUpIsStillContinued(t *testing.T) {
+	e := newEnv(t)
+	result := e.attempt("f4", object{"prompt": "more", "session": "unreadable"}, claimOptions{executor: "opencode"})
+	same(t, result, object{"status": "succeeded", "output": object{"text": "answer to more", "session": "unreadable"}})
+}
+
 func TestAFailedOpencodeTurnReportsItsError(t *testing.T) {
 	e := newEnv(t)
 	same(t, e.attempt("f3", object{"prompt": "please fail"}, claimOptions{executor: "opencode"}), object{

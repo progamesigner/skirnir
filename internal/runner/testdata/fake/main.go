@@ -309,6 +309,17 @@ func opencode() {
 	if len(args) >= 2 && slices.Equal(args[:2], []string{"debug", "config"}) {
 		listing("sources.json", "[]")
 	}
+	if len(args) >= 3 && slices.Equal(args[:2], []string{"session", "export"}) {
+		switch args[2] {
+		case "gone":
+			fmt.Fprintln(os.Stderr, "Session not found: gone")
+			os.Exit(1)
+		case "unreadable":
+			fmt.Fprintln(os.Stderr, "Standalone server exited before reporting readiness")
+			os.Exit(1)
+		}
+		listing("session.json", "{}")
+	}
 	prompt := stdin()
 	session := after("--session", "ses_fresh")
 	call(prompt, map[string]any{"config": env("OPENCODE_CONFIG_CONTENT")})
