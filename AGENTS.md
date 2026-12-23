@@ -5,7 +5,7 @@ Skírnir runs on a machine that holds agent subscriptions. It claims runs from H
 ## What good work looks like here
 
 - A claimed attempt ends with a result that Huginn takes. A silent attempt holds its chat until the lease lapses, and the run may then be done again. For each step between claim and report, work out what happens when it fails, hangs or panics, or Huginn is down.
-- Doing a run twice is worse than failing it, because a run pushes code and sends messages. Skírnir asks Huginn to try again (`retry_after: 0`, or `rate_limited`) only when it knows no turn has finished. When you cannot tell, fail plainly. An answer the harness already gave is kept, whatever went wrong after it.
+- Doing a run twice is worse than failing it, because a run pushes code and sends messages. Skírnir asks Huginn to try again (`retry_after: 0`, or `rate_limited`) only when it knows no turn has finished. An interrupted first turn can still repeat what it did, so do not widen that. When you cannot tell, fail plainly. An answer the harness already gave is kept, whatever went wrong after it.
 - Huginn refuses a late result, so anything slow after the turn, such as an upload, needs a limit that leaves time to report.
 - Not every run is started by the machine's owner. A run is given Huginn's worker MCP, and neither the account's own tools nor the runner token. For a new flag, variable or harness, check what it lets a run reach. The run writes its workspace, so treat every file there as hostile, links included.
 - What a turn started ends with it, and Skírnir deletes only workspaces it made.
