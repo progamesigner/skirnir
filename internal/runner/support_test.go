@@ -42,6 +42,7 @@ func TestMain(m *testing.M) {
 	}
 	fakes = dir
 	retryPause = 0
+	firstBackoff = time.Millisecond
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -86,6 +87,12 @@ type fakeHuginn struct {
 	consumed []string
 	// Results with an output are refused, as Huginn refuses one it cannot store.
 	refuseOutputs bool
+	// Results with an output are answered 500 every time.
+	breakOutputs bool
+	// So are those whose error quotes the answer.
+	breakAnswers bool
+	// When each result came in.
+	tried []time.Time
 	// Renewals answered with something that is not a lease, as a broken proxy would.
 	garbled int
 	// Requests whose path ends so wait long for their answer; set before the first one.
@@ -183,9 +190,14 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"steers":      steers,
 		})
 	default:
+		f.tried = append(f.tried, time.Now())
 		error, _ := sent["error"].(string)
 		if _, output := sent["output"]; (f.refuseOutputs && output) || len([]rune(error)) > 4000 {
 			answer(422, object{"error": "VALIDATION_ERROR"})
+			return
+		}
+		if _, output := sent["output"]; f.breakOutputs && output || f.breakAnswers && strings.Contains(error, "The answer began: ") {
+			answer(500, object{"error": "INTERNAL"})
 			return
 		}
 		f.results[attempt] = sent

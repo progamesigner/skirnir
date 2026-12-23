@@ -26,6 +26,8 @@ const (
 	undelivered = "undelivered"
 	tries       = 3
 	firstPause  = time.Second
+	// How many undelivered files the answer names.
+	named = 10
 )
 
 // Huginn's limit for one file; tests lower it.
@@ -140,38 +142,54 @@ func mkdir(root *os.Root, name string, owner *proc.User) error {
 }
 
 // deliver uploads each file in the outbox and removes it; those Huginn refuses are set aside.
-func deliver(ctx context.Context, client *huginn.Client, claim *huginn.Claim, cwd string, owner *proc.User, log *slog.Logger) error {
+// It answers the names of the files Huginn did not take.
+func deliver(ctx context.Context, client *huginn.Client, claim *huginn.Claim, cwd string, owner *proc.User, log *slog.Logger) (missed []string, err error) {
 	root, err := os.OpenRoot(cwd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
+	miss := func(name string) { missed = append(missed, strings.TrimPrefix(name, outbox+"/")) }
 	var files []string
 	// NOTE: only regular files; a link is never followed, whatever it points at
 	_ = fs.WalkDir(root.FS(), outbox, func(name string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			log.Warn("a directory in the outbox cannot be read", "directory", name, "error", err)
+			miss(name)
 		case err == nil && entry.Type().IsRegular():
 			files = append(files, name)
 		}
 		return nil
 	})
-	for _, name := range files {
+	for i, name := range files {
 		delivered, err := deliverOne(ctx, client, claim, root, name, owner, log)
 		if err != nil {
-			return err
+			for _, left := range files[i:] {
+				miss(left)
+			}
+			return missed, err
 		}
 		if delivered {
 			err = root.Remove(name)
 		} else {
+			miss(name)
 			err = setAside(root, name, owner)
 		}
 		if err != nil {
 			log.Warn("a file cannot leave the outbox", "file", name, "error", err)
 		}
 	}
-	return nil
+	return missed, nil
+}
+
+// notDelivered tells the person which files did not come with the answer.
+func notDelivered(names []string) string {
+	more := ""
+	if over := len(names) - named; over > 0 {
+		names, more = names[:named], fmt.Sprintf(" and %d more", over)
+	}
+	return "These files were not delivered: " + strings.Join(names, ", ") + more + "."
 }
 
 // deliverOne uploads one file and answers whether Huginn took it.
@@ -221,8 +239,13 @@ func setAside(root *os.Root, name string, owner *proc.User) error {
 	place := path.Join(undelivered, relative)
 	stem, ext := strings.TrimSuffix(place, path.Ext(place)), path.Ext(place)
 	for number := 2; ; number++ {
-		if _, err := root.Lstat(place); errors.Is(err, fs.ErrNotExist) {
+		_, err := root.Lstat(place)
+		if errors.Is(err, fs.ErrNotExist) {
 			break
+		}
+		// NOTE: what the run left there may refuse every name, not just this one
+		if err != nil {
+			return err
 		}
 		place = fmt.Sprintf("%s-%d%s", stem, number, ext)
 	}

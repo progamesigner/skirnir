@@ -97,6 +97,9 @@ type Result struct {
 // ErrLost says Huginn no longer counts the attempt as running; its result would be refused.
 var ErrLost = errors.New("the attempt no longer runs in Huginn")
 
+// ErrBroken says Huginn failed on the request itself; the same one may never pass.
+var ErrBroken = errors.New("huginn failed on the request")
+
 // RefusedError is a request Huginn will never take as it is; sending it again does not help.
 type RefusedError struct {
 	Status int
@@ -290,6 +293,8 @@ func check(response *http.Response, body []byte) error {
 	// NOTE: 408 and 429 pass with time; any other 4xx answers the same request the same way
 	case status >= 400 && status < 500 && status != 408 && status != 429:
 		return &RefusedError{Status: status, Body: truncate(body)}
+	case status == http.StatusInternalServerError:
+		return fmt.Errorf("%w: %s", ErrBroken, truncate(body))
 	case status >= 300:
 		return fmt.Errorf("huginn answered %s: %s", response.Status, truncate(body))
 	}

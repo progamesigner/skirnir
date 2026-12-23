@@ -32,13 +32,15 @@ const (
 	// Huginn's limit for a result's error, in characters.
 	errorLimit = 4000
 	// How much of an error goes into the sentence that says work was cut off.
-	whyLimit     = 200
-	reportTries  = 8
-	firstBackoff = time.Second
-	lastBackoff  = time.Minute
+	whyLimit = 200
+	// How much of an answer Huginn cannot take goes into the error.
+	answerLimit = 1000
+	reportTries = 8
+	lastBackoff = time.Minute
 )
 
 var (
+	firstBackoff = time.Second
 	// How long a stopped harness gets to exit before it is killed.
 	Grace = 10 * time.Second
 	// Huginn times an attempt out at its deadline; stop early enough to still report.
@@ -276,14 +278,26 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 		As:        r.owner,
 	}
 	events := &stream{client: r.client, claim: h.claim, every: r.config.EventsInterval(), log: h.log}
-	streaming, stop := context.WithCancel(ctx)
+	// NOTE: Huginn refuses a late result, so sending the rest ends in time for it
+	sending, enough := context.WithCancel(ctx)
+	defer enough()
+	defer time.AfterFunc(time.Until(attempt.Deadline)-h.margin()/5, enough).Stop()
+	streaming, stop := context.WithCancel(sending)
 	sent := make(chan struct{})
-	go func() { defer close(sent); events.run(streaming) }()
+	go func() { defer close(sent); events.run(streaming, sending) }()
 	result := r.turns(ctx, h, executor, turn, events)
 	stop()
 	<-sent
-	if err := deliver(ctx, r.client, h.claim, cwd, r.owner, h.log); err != nil {
-		return err
+	missed, err := deliver(sending, r.client, h.claim, cwd, r.owner, h.log)
+	if err != nil {
+		if errors.Is(err, huginn.ErrLost) || ctx.Err() != nil {
+			return err
+		}
+		// NOTE: files that cannot go must not cost the run its answer
+		h.log.Warn("the outbox was not delivered", "error", err)
+	}
+	if text, ok := result.Output["text"].(string); ok && result.Status == "succeeded" && len(missed) > 0 {
+		result.Output["text"] = join(text, notDelivered(missed))
 	}
 	if reported := r.report(ctx, h, result); reported != nil {
 		ended = reported.Ended()
@@ -556,19 +570,27 @@ func (r *Runner) stopped(h *held) string {
 
 // left is the time until the harness must stop, leaving time to hand back its result.
 func (r *Runner) left(h *held) time.Duration {
-	deadline := h.claim.Attempt.Deadline
+	return time.Until(h.claim.Attempt.Deadline) - h.margin()
+}
+
+// margin is the time kept back before the deadline to stop the harness and report.
+func (h *held) margin() time.Duration {
 	// NOTE: a short attempt keeps a quarter of its time, so it can still run at all
-	margin := min(Margin, deadline.Sub(h.claimed)/4)
-	return time.Until(deadline) - margin
+	return min(Margin, h.claim.Attempt.Deadline.Sub(h.claimed)/4)
 }
 
 // report reports the attempt's result; it answers what became of it, unless Huginn refused.
 func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *huginn.Reported {
-	result.Error = clip(result.Error)
+	// NOTE: Postgres, behind Huginn, stores no NUL
+	result.Error = clip(strings.ReplaceAll(result.Error, "\x00", ""))
+	if text, ok := result.Output["text"].(string); ok {
+		result.Output["text"] = strings.ReplaceAll(text, "\x00", "")
+	}
 	h.reporting.Store(true)
 	defer h.reported.Store(true)
 	delay := firstBackoff
-	for range reportTries {
+	var last error
+	for try := range reportTries {
 		reported, err := r.client.Report(ctx, h.claim, result)
 		var refused *huginn.RefusedError
 		switch {
@@ -590,8 +612,25 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 			return nil
 		}
 		h.log.Warn("reporting failed", "error", err)
-		pause(ctx, delay)
-		delay = min(delay*2, lastBackoff)
+		last = err
+		if try < reportTries-1 {
+			pause(ctx, delay)
+			delay = min(delay*2, lastBackoff)
+		}
+	}
+	if errors.Is(last, huginn.ErrBroken) && result.Output != nil && result.Reason == "" && result.RetryAfter == nil {
+		// NOTE: a lapsed lease would have the finished run done again
+		reasons := []string{"Huginn could not take the result: " + last.Error()}
+		if text, _ := result.Output["text"].(string); text != "" && result.Status == "succeeded" {
+			// NOTE: the answer itself may be what Huginn cannot store, so the reason alone comes next
+			reasons = append([]string{reasons[0] + "\n\nThe answer began: " + start(text, answerLimit)}, reasons...)
+		}
+		for _, plain := range reasons {
+			if reported, err := r.client.Report(ctx, h.claim, failed(clip(plain))); err == nil {
+				h.log.Error("Huginn could not take the result", "error", last)
+				return reported
+			}
+		}
 	}
 	h.log.Error("gave up reporting; Huginn will expire the attempt")
 	return nil

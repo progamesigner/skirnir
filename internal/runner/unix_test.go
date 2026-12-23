@@ -81,15 +81,65 @@ func leavesNothingRunning(t *testing.T, mode string) {
 	}
 }
 
+func TestAnAnswerIsReportedThoughTheRunDeletedItsWorkspace(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("f10", object{"prompt": "please vanish"}, claimOptions{key: "conv:gone"}), object{
+		"status": "succeeded", "output": object{"text": "answer to " + AskForFiles + "\n\nplease vanish", "session": "fresh-session"},
+	})
+	// NOTE: the conversation's next run gets a workspace again
+	same(t, e.attempt("f11", object{"prompt": "hi"}, claimOptions{key: "conv:gone"})["status"], "succeeded")
+}
+
 func TestAnUnreadableFileInTheOutboxIsSetAside(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads any file")
 	}
 	e := newEnv(t)
-	same(t, e.attempt("f5", object{"prompt": "locked"}, claimOptions{key: "conv:c3"})["status"], "succeeded")
+	saysNotDelivered(t, e.attempt("f5", object{"prompt": "locked"}, claimOptions{key: "conv:c3"}), "secret.txt")
 	folder := e.folder("conv:c3")
 	same(t, tree(t, folder, "undelivered"), []string{"secret.txt"})
 	same(t, tree(t, folder, "outbox"), []string{})
+}
+
+func TestSettingAFileAsideEndsWhateverTheRunLeftInItsWay(t *testing.T) {
+	long := strings.Repeat("x", 255)
+	for name, leave := range map[string]func(folder string){
+		"a file":                 func(folder string) { os.WriteFile(filepath.Join(folder, "undelivered"), nil, 0o644) },
+		"a link leading outside": func(folder string) { os.Symlink("/nowhere/else", filepath.Join(folder, "undelivered")) },
+		"a locked directory":     func(folder string) { os.Mkdir(filepath.Join(folder, "undelivered"), 0) },
+		"a name of full length":  func(folder string) { os.MkdirAll(filepath.Join(folder, "undelivered", long), 0o755) },
+		"a file where a directory goes": func(folder string) {
+			os.Mkdir(filepath.Join(folder, "undelivered"), 0o755)
+			os.WriteFile(filepath.Join(folder, "undelivered", "report"), nil, 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "a locked directory" && os.Geteuid() == 0 {
+				t.Skip("root enters any directory")
+			}
+			folder := t.TempDir()
+			leave(folder)
+			root, err := os.OpenRoot(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			file := "outbox/report/a.txt"
+			if name == "a name of full length" {
+				file = "outbox/" + long
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- setAside(root, file, nil) }()
+			select {
+			case err := <-ended:
+				if err == nil {
+					t.Fatal("the file was set aside where it cannot be")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("setting the file aside never ended")
+			}
+		})
+	}
 }
 
 func TestWorkspacesMadeUnderATightUmaskStayReachable(t *testing.T) {

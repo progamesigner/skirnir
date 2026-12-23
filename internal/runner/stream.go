@@ -42,20 +42,19 @@ func (s *stream) add(name string, data map[string]any) {
 	}
 }
 
-// run sends what is pending every interval until ctx ends, then what is left.
-func (s *stream) run(ctx context.Context) {
+// run sends what is pending every interval until ctx ends, then what is left until sending ends.
+func (s *stream) run(ctx, sending context.Context) {
 	ticker := time.NewTicker(s.every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			s.flush(context.WithoutCancel(ctx))
+			s.flush(sending)
 		case <-ctx.Done():
 			for range tries {
-				if s.flush(context.WithoutCancel(ctx)) {
+				if s.flush(sending) || !sleep(sending, s.every) {
 					return
 				}
-				time.Sleep(s.every)
 			}
 			return
 		}

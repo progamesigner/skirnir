@@ -159,9 +159,41 @@ func TestFilesHuginnWillNotTakeAreSetAside(t *testing.T) {
 	defer func(l int64) { largest = l }(largest)
 	largest = 5
 	e.huginn.refuseUploads = tries
-	same(t, e.attempt("f4", object{"prompt": "make"}, claimOptions{key: "conv:c2"})["status"], "succeeded")
+	saysNotDelivered(t, e.attempt("f4", object{"prompt": "make"}, claimOptions{key: "conv:c2"}), "charts/a.png, 報告.md")
 	same(t, len(e.huginn.uploads), 0)
 	same(t, tree(t, e.folder("conv:c2"), "undelivered"), []string{"charts", "charts/a.png", "報告.md"})
+}
+
+func TestWhatHuginnTakesTooLongDoesNotHoldUpTheResult(t *testing.T) {
+	for stuck, left := range map[string][]string{"/blobs": {"charts", "charts/a.png", "報告.md"}, "/events": {"charts", "charts/a.png", "報告.md"}} {
+		e := newEnv(t)
+		e.huginn.stuck = stuck
+		started := time.Now()
+		result := e.attempt("f12", object{"prompt": "make"}, claimOptions{key: "conv:c4", seconds: 4})
+		if took := time.Since(started); took > 7*time.Second {
+			t.Fatalf("%s: the result came after %s, past the attempt's deadline", stuck, took)
+		}
+		saysNotDelivered(t, result, "charts/a.png, 報告.md")
+		// NOTE: the conversation's next turn delivers them
+		same(t, tree(t, e.folder("conv:c4"), "outbox"), left)
+	}
+}
+
+// saysNotDelivered checks that the answer is there and ends by naming the files.
+func saysNotDelivered(t *testing.T, result object, files string) {
+	t.Helper()
+	same(t, result["status"], "succeeded")
+	text := result["output"].(object)["text"].(string)
+	if !strings.HasPrefix(text, "answer to ") || !strings.HasSuffix(text, "\n\nThese files were not delivered: "+files+".") {
+		t.Fatal(text)
+	}
+}
+
+func TestOnlyTheFirstOfManyUndeliveredFilesAreNamed(t *testing.T) {
+	names := strings.Split("abcdefghijkl", "")
+	same(t, notDelivered(names[:1]), "These files were not delivered: a.")
+	same(t, notDelivered(names[:10]), "These files were not delivered: a, b, c, d, e, f, g, h, i, j.")
+	same(t, notDelivered(names), "These files were not delivered: a, b, c, d, e, f, g, h, i, j and 2 more.")
 }
 
 func TestALinkInTheOutboxIsNeverFollowed(t *testing.T) {

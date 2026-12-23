@@ -76,7 +76,7 @@ Each attempt numbers its events from 1. Events Huginn has not taken are sent aga
 
 A run's `inputs` are files from the conversation. Before the harness starts, Skírnir fetches each into `inputs/` in the workspace, under its own name made safe and distinct, and starts the prompt with a line that lists them. It tries each fetch three times, for ten minutes in all, and gives up at once when the attempt must stop. A run whose file still does not come fails with `retry_after: 0`, since nothing has run yet, unless Huginn refused the file or no longer has it.
 
-A new session is also told to put files it hands back in `outbox/`. When the turns end, Skírnir uploads each file there to Huginn, which passes it to the conversation, and removes it. A file larger than 20 MiB, one Skírnir cannot read, one Huginn refuses outright, or one that fails three times moves to the same place under `undelivered/`, so a later turn does not send it again.
+A new session is also told to put files it hands back in `outbox/`. When the turns end, Skírnir uploads each file there to Huginn, which passes it to the conversation, and removes it. A file larger than 20 MiB, one Skírnir cannot read, one Huginn refuses outright, or one that fails three times moves to the same place under `undelivered/`, so a later turn does not send it again. Uploads stop 5 seconds before the attempt's deadline, so that the result still arrives in time; what is left goes with the conversation's next turn. The answer ends by naming the files that did not go with it.
 
 ## Workspaces
 

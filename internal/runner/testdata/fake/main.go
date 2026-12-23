@@ -160,6 +160,9 @@ func codex() {
 		command(`setsid "$0" __sleep "$1" & until [ -s "$1" ]; do sleep 0.01; done`, nil)
 	case "busy":
 		command(`echo $$ > "$1"; exec "$0" __sleep`, nil)
+	case "vanish":
+		cwd, _ := os.Getwd()
+		os.RemoveAll(cwd)
 	case "locked":
 		os.MkdirAll("outbox", 0o755)
 		os.WriteFile("outbox/secret.txt", []byte("no"), 0o644)
@@ -182,6 +185,9 @@ func codex() {
 		return
 	case "big":
 		message(strings.Repeat("y", 200_000))
+		return
+	case "nul":
+		message("one\x00two")
 		return
 	case "warn":
 		emit(map[string]any{"type": "error", "message": "metadata missing, using fallback"})

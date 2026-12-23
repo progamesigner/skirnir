@@ -304,6 +304,47 @@ func TestAResultHuginnRefusesIsReportedAsAPlainFailure(t *testing.T) {
 	}
 }
 
+func TestAResultHuginnKeepsFailingOnIsReportedAsAPlainFailure(t *testing.T) {
+	pause := firstBackoff
+	defer func() { firstBackoff = pause }()
+	firstBackoff = 10 * time.Millisecond
+	e := newEnv(t)
+	e.huginn.breakOutputs = true
+	result := e.attempt("l13", object{"prompt": "hi"}, none)
+	same(t, result["status"], "failed")
+	reason := result["error"].(string)
+	if !strings.HasPrefix(reason, "Huginn could not take the result: ") || !strings.Contains(reason, "\n\nThe answer began: answer to "+AskForFiles) {
+		t.Fatal(reason)
+	}
+	// NOTE: after another pause Huginn may be well again and would have taken the result
+	tried := e.huginn.tried
+	same(t, len(tried), reportTries+1)
+	if tried[reportTries].Sub(tried[reportTries-1]) > tried[reportTries-1].Sub(tried[reportTries-2]) {
+		t.Fatal("gave the result up long after it was last tried")
+	}
+
+	firstBackoff = pause
+
+	// NOTE: the answer itself may be what Huginn cannot store, or longer than an error may be
+	for word, want := range map[string]string{"hi": "", "fail": "", "big": strings.Repeat("y", answerLimit-1) + "…"} {
+		e = newEnv(t)
+		e.huginn.breakOutputs, e.huginn.breakAnswers = true, word == "hi"
+		_, began, quoted := strings.Cut(e.attempt("l18", object{"prompt": word}, none)["error"].(string), "The answer began: ")
+		same(t, began, want)
+		same(t, quoted, want != "")
+	}
+
+	// NOTE: Huginn tries a run on a spent quota again; a plain failure would end it
+	e = newEnv(t)
+	e.huginn.breakOutputs = true
+	same(t, e.attempt("l14", object{"prompt": "please limit"}, none), object{})
+}
+
+func TestAResultCarriesNoNULWhichHuginnCannotStore(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("l15", object{"prompt": "please nul"}, none)["output"].(object)["text"], "onetwo")
+}
+
 func TestNoHarnessStartsOnceSkirnirIsStopping(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner()
