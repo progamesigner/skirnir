@@ -183,6 +183,40 @@ func TestAgyTellsNothingOfTheHistoryALoadedSessionReplays(t *testing.T) {
 	check(t, events, []Event{{"delta", obj{"text": "new"}}})
 }
 
+func TestASessionTheHarnessDoesNotKnowIsLost(t *testing.T) {
+	unknown := "No conversation found with session ID: s"
+	result := func(fields obj) obj {
+		return obj{"type": "result", "is_error": true, "session_id": "s", "errors": []any{fields["error"]}, "startup_failure_reason": fields["why"]}
+	}
+	refused := func(id, code int, why string) obj { return obj{"id": id, "error": obj{"code": code, "message": why}} }
+	started, loaded := obj{"id": 1, "result": obj{"protocolVersion": 1}}, obj{"id": 2, "result": obj{}}
+	codex := "Error: thread/resume: thread/resume failed: no rollout found for thread id s (code -32600)"
+	copilot := "Error: No session, task, or name matched 's'."
+	for _, c := range []struct {
+		harness string
+		lines   []any
+		failure string
+		lost    bool
+	}{
+		// NOTE: as each CLI printed it when told to continue a session it never had
+		{"codex", []any{"WARNING: proceeding, even though we could not create PATH aliases", codex}, codex, true},
+		{"claude", []any{unknown, result(obj{"error": unknown, "why": "resume_target_not_found"})}, unknown, true},
+		{"copilot", []any{copilot, "", "To resume by name:                copilot --resume=<name>"}, copilot, true},
+		{"agy", []any{started, refused(2, -32002, "Session not found: s")}, "Session not found: s", true},
+
+		{"codex", []any{obj{"type": "thread.started", "thread_id": "s"}, codex}, "", false},
+		{"codex", []any{"Error: thread/resume: thread/resume failed: not logged in"}, "", false},
+		{"claude", []any{result(obj{"error": "the model failed"})}, "the model failed", false},
+		{"copilot", []any{obj{"type": "session.start", "data": obj{"sessionId": "s"}}, copilot}, "", false},
+		{"agy", []any{started, refused(2, -32000, "Authentication required")}, "Authentication required", false},
+		{"agy", []any{started, loaded, refused(3, -32002, "no such file")}, "no such file", false},
+	} {
+		events, outcome := fold(For(executor(c.harness)), c.lines...)
+		check(t, len(events), 0)
+		check(t, [2]any{outcome.SessionLost, outcome.Failure}, [2]any{c.lost, c.failure})
+	}
+}
+
 func TestRateLimitReadsTheError(t *testing.T) {
 	seconds := func(n int) *int { return &n }
 	for text, want := range map[string]struct {

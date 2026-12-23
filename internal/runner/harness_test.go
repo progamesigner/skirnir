@@ -302,12 +302,6 @@ func TestAFailedAgyTurnReportsWhy(t *testing.T) {
 	}
 }
 
-func TestAnAgySessionThatCannotLoadFails(t *testing.T) {
-	e := agyEnv(t)
-	same(t, e.attempt("g4", object{"prompt": "more", "session": "gone"}, claimOptions{executor: "agy"}),
-		object{"status": "failed", "error": "no such session"})
-}
-
 func TestAgyPermissionRequestsAreRejected(t *testing.T) {
 	e := agyEnv(t)
 	result := e.attempt("g5", object{"prompt": "ask"}, claimOptions{executor: "agy"})

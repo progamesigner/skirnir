@@ -98,6 +98,7 @@ func (c *Claude) Line(line string) []Event {
 			detail = strings.Join(parts, "; ")
 		}
 		c.outcome.Failure = text(detail, text(event["subtype"], "the turn failed"))
+		c.outcome.SessionLost = event["startup_failure_reason"] == "resume_target_not_found"
 	}
 	return events
 }

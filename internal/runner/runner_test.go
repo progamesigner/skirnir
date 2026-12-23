@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +138,59 @@ func TestEachExecutorContinuesItsOwnSession(t *testing.T) {
 		}
 		same(t, found, resumed)
 	}
+}
+
+func TestASessionTheHarnessLostIsReportedSoTheRunCanBeginAgain(t *testing.T) {
+	for name, why := range map[string]string{
+		"codex":   "Error: thread/resume: thread/resume failed: no rollout found for thread id gone (code -32600)",
+		"claude":  "No conversation found with session ID: gone",
+		"copilot": "Error: No session, task, or name matched 'gone'.",
+		"agy":     "Session not found: gone",
+	} {
+		e := agyEnv(t)
+		o := claimOptions{executor: name, key: "conv:lost"}
+		left := filepath.Join(e.folder(o.key), "outbox", "earlier.txt")
+		os.MkdirAll(filepath.Dir(left), 0o755)
+		os.WriteFile(left, []byte("made before"), 0o644)
+		e.huginn.steers = []object{steer("s1", "use tabs")}
+		same(t, e.attempt("a11", object{"prompt": "more", "instructions": "You are dev.", "sessions": object{name: "gone"}}, o),
+			object{"status": "failed", "reason": "session_lost", "error": why})
+		// NOTE: Huginn runs it again only if the attempt did nothing that it can see
+		same(t, [3]int{len(e.huginn.events["a11"]), len(e.huginn.uploads), len(e.huginn.consumed)}, [3]int{})
+
+		e.huginn.steers = nil
+		same(t, e.attempt("a12", object{"prompt": "all of it", "instructions": "You are dev.", "sessions": object{name: nil}}, o)["status"], "succeeded")
+		same(t, e.call()["prompt"], "You are dev.\n\n"+AskForFiles+"\n\nall of it")
+		same(t, e.huginn.uploads, []upload{{"earlier.txt", "text/plain", "made before"}})
+	}
+}
+
+func TestAHuginnThatKnowsNoLostSessionStillHearsOfTheFailure(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.refuseLost = true
+	same(t, e.attempt("a13", object{"prompt": "more", "session": "gone"}, claimOptions{executor: "claude"}),
+		object{"status": "failed", "error": "No conversation found with session ID: gone"})
+	same(t, len(e.huginn.tried), 2)
+}
+
+func TestASessionLostAfterAFinishedTurnDoesNotRepeatTheRun(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.steers = []object{steer("s1", "please forget")}
+	same(t, e.attempt("a14", object{"prompt": "slow"}, none), object{
+		"status": "failed", "error": "Error: thread/resume: thread/resume failed: no rollout found for thread id fresh-session (code -32600)",
+		"output": object{"text": "answer to " + AskForFiles + "\n\nslow", "session": "fresh-session"},
+	})
+}
+
+func TestALostSessionIsAPlainFailureWhenStoppedOrNeverGiven(t *testing.T) {
+	e := newEnv(t)
+	same(t, e.attempt("a15", object{"prompt": "please forget"}, none),
+		object{"status": "failed", "error": "Error: thread/resume: thread/resume failed: no rollout found for thread id fresh-session (code -32600)"})
+	// NOTE: codex takes a while to exit after it refused, so a cancellation can come first
+	e = newEnv(t)
+	e.huginn.cancelAfter = 20
+	same(t, e.attempt("a16", object{"prompt": "please stay", "session": "gone"}, none),
+		object{"status": "failed", "error": "cancelled in Huginn"})
 }
 
 func TestAPromptLargerThanAnArgumentReachesTheHarness(t *testing.T) {

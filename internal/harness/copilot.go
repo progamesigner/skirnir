@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // Copilot runs `copilot --output-format json`, its account's MCP servers turned off by name.
@@ -67,6 +68,10 @@ func (c *Copilot) accountServers(ctx context.Context, turn Turn, env map[string]
 func (c *Copilot) Line(line string) []Event {
 	found := parse(line)
 	if found == nil {
+		// NOTE: copilot says so as text, before it opens the session
+		if c.outcome.Session == "" && strings.HasPrefix(line, "Error: No session, task, or name matched ") {
+			c.outcome.lost(line)
+		}
 		return nil
 	}
 	data := object(found["data"])

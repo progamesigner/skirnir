@@ -122,6 +122,13 @@ func codex() {
 	turns, _ := os.OpenFile(record("turns.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	fmt.Fprintln(turns, mode)
 	turns.Close()
+	if session == "gone" || mode == "forget" {
+		fmt.Fprintf(os.Stderr, "Error: thread/resume: thread/resume failed: no rollout found for thread id %s (code -32600)\n", session)
+		if mode == "stay" {
+			stay()
+		}
+		os.Exit(1)
+	}
 	emit(map[string]any{"type": "thread.started", "thread_id": session})
 	message := func(text string) {
 		emit(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": text}})
@@ -224,6 +231,13 @@ func claude() {
 		fmt.Println("Invalid API key - please run /login")
 		os.Exit(1)
 	}
+	if session == "gone" {
+		why := "No conversation found with session ID: " + session
+		fmt.Println(why)
+		emit(map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": session,
+			"errors": []any{why}, "startup_failure_reason": "resume_target_not_found"})
+		os.Exit(1)
+	}
 	emit(map[string]any{"type": "system", "subtype": "init", "session_id": session, "mcp_servers": []any{}})
 	text := map[string]any{"type": "text", "text": "working on it"}
 	emit(map[string]any{"type": "assistant", "session_id": session, "message": map[string]any{"content": []any{text}}})
@@ -271,6 +285,10 @@ func copilot() {
 		}
 	}
 	call(prompt, map[string]any{"home": env("COPILOT_HOME")})
+	if session == "gone" {
+		fmt.Printf("Error: No session, task, or name matched '%s'.\n\nTo resume by name:  copilot --resume=<name>\n", session)
+		os.Exit(1)
+	}
 	data := func(kind string, fields map[string]any) { emit(map[string]any{"type": kind, "data": fields}) }
 	data("session.start", map[string]any{"sessionId": session})
 	data("assistant.message", map[string]any{"content": "", "toolRequests": []any{map[string]any{"name": "view"}}})
@@ -354,7 +372,7 @@ func agy() {
 			seen["method"], seen["acp_cwd"], seen["servers"] = message["method"], params["cwd"], params["mcpServers"]
 			save(seen)
 			if params["sessionId"] == "gone" {
-				send(map[string]any{"id": id, "error": map[string]any{"code": -32002, "message": "no such session"}})
+				send(map[string]any{"id": id, "error": map[string]any{"code": -32002, "message": "Session not found: gone"}})
 				continue
 			}
 			if loaded, ok := params["sessionId"].(string); ok {

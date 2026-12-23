@@ -29,6 +29,8 @@ const (
 	ShuttingDown = "Skírnir is shutting down"
 	// PastDeadline says a harness stops because its attempt has no time left.
 	PastDeadline = "the attempt reached its deadline"
+	// Huginn begins a run again in a new session for this reason, if the attempt sent nothing.
+	sessionLost = "session_lost"
 	// Huginn's limit for a result's error, in characters.
 	errorLimit = 4000
 	// How much of an error goes into the sentence that says work was cut off.
@@ -288,7 +290,11 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	result := r.turns(ctx, h, executor, turn, events)
 	stop()
 	<-sent
-	missed, err := deliver(sending, r.client, h.claim, cwd, r.owner, h.log)
+	var missed []string
+	// NOTE: files an earlier turn left would count as something this attempt sent
+	if result.Reason != sessionLost {
+		missed, err = deliver(sending, r.client, h.claim, cwd, r.owner, h.log)
+	}
 	if err != nil {
 		if errors.Is(err, huginn.ErrLost) || ctx.Err() != nil {
 			return err
@@ -374,6 +380,9 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 				turn.Prompt, turn.Session = strings.Join(steers, "\n\n"), outcome.Session
 				continue
 			}
+		}
+		if outcome.SessionLost && turn.Session != "" && finished == nil && stopped == "" {
+			return huginn.Result{Status: "failed", Reason: sessionLost, Error: outcome.Failure}
 		}
 		return r.failure(executor, outcome, finished, code, stopped)
 	}
@@ -601,6 +610,12 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 			h.log.Warn("Huginn refused the result")
 			return nil
 		case errors.As(err, &refused):
+			if result.Reason == sessionLost {
+				// NOTE: a Huginn from before this reason refuses it, but takes the failure
+				h.log.Warn("Huginn does not begin runs again for a lost session", "error", err)
+				result.Reason = ""
+				continue
+			}
 			if result.Status == "failed" && result.Output == nil && result.Reason == "" && result.RetryAfter == nil {
 				h.log.Error("Huginn refused the result", "error", err)
 				return nil

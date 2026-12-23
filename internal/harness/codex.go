@@ -71,6 +71,10 @@ func (c *Codex) accountServers(ctx context.Context, turn Turn, env map[string]st
 func (c *Codex) Line(line string) []Event {
 	found := parse(line)
 	if found == nil {
+		// NOTE: codex says so as text, before it opens the thread
+		if c.outcome.Session == "" && strings.Contains(line, "no rollout found for ") {
+			c.outcome.lost(line)
+		}
 		return nil
 	}
 	item := object(found["item"])

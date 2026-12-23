@@ -84,10 +84,17 @@ type Outcome struct {
 	// Set only when the turn itself failed; errors alone may precede a success.
 	Failure   string
 	LastError string
+	// The harness knows no session of the id it was to continue, so it did nothing.
+	SessionLost bool
 	// The account ran out of quota; Huginn rests the executor until it is back.
 	RateLimited bool
 	// Seconds until the quota is back, when the harness says.
 	RetryAfter *int
+}
+
+// lost notes that the harness refused to continue its session, in its own words.
+func (o *Outcome) lost(why string) {
+	o.SessionLost, o.Failure = true, strings.TrimSpace(why)
 }
 
 // answered notes that the harness said its turn finished, with the text so far.

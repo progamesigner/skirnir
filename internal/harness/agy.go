@@ -17,6 +17,9 @@ import (
 
 const acpVersion = 1
 
+// notFound is ACP's error code for something the agent does not have.
+const notFound = -32002.0
+
 // errEnded says agy answered a request with an error or closed its output.
 var errEnded = errors.New("agy ended the conversation")
 
@@ -235,6 +238,8 @@ func (a *Agy) Line(line string) []Event {
 	case !isRequest && failure != nil:
 		a.finished = true
 		a.outcome.Failure = text(failure["message"], "agy refused a request")
+		// NOTE: the second answer is the one to session/load
+		a.outcome.SessionLost = a.answers == 2 && failure["code"] == notFound
 	case message["method"] == "session/update" && params != nil:
 		if session, ok := str(params["sessionId"]); ok && session != "" {
 			a.outcome.Session = session

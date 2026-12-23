@@ -87,6 +87,8 @@ type fakeHuginn struct {
 	consumed []string
 	// Results with an output are refused, as Huginn refuses one it cannot store.
 	refuseOutputs bool
+	// So is the reason session_lost, as by a Huginn from before it.
+	refuseLost bool
 	// Results with an output are answered 500 every time.
 	breakOutputs bool
 	// So are those whose error quotes the answer.
@@ -192,7 +194,7 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.tried = append(f.tried, time.Now())
 		error, _ := sent["error"].(string)
-		if _, output := sent["output"]; (f.refuseOutputs && output) || len([]rune(error)) > 4000 {
+		if _, output := sent["output"]; (f.refuseOutputs && output) || (f.refuseLost && sent["reason"] == "session_lost") || len([]rune(error)) > 4000 {
 			answer(422, object{"error": "VALIDATION_ERROR"})
 			return
 		}
