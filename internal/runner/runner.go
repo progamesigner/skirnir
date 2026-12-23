@@ -240,10 +240,27 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 			r.spaces.Remove(run.Workspace())
 		}
 	}()
-	where, err := receiveInputs(ctx, r.client, h.claim, cwd, r.owner)
+	fetching, fetched := r.fetching(ctx, h)
+	where, err := receiveInputs(fetching, r.client, h.claim, cwd, r.owner)
+	cut := fetching.Err() != nil && ctx.Err() == nil
+	fetched()
 	var missing *inputError
 	if errors.As(err, &missing) {
-		r.report(ctx, h, failed(err.Error()))
+		result := failed(err.Error())
+		if missing.again {
+			// NOTE: no harness has started, so trying again repeats nothing
+			result.RetryAfter = new(int)
+		}
+		r.report(ctx, h, result)
+		return nil
+	}
+	if err != nil && cut {
+		result := failed("fetching the run's files took too long")
+		result.RetryAfter = new(int)
+		if why := r.stopped(h); why != "" {
+			result = r.failure(executor, harness.Outcome{}, nil, 0, why)
+		}
+		r.report(ctx, h, result)
 		return nil
 	}
 	if err != nil {
@@ -272,6 +289,20 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 		ended = reported.Ended()
 	}
 	return nil
+}
+
+// fetching ends once the run's inputs took too long or the attempt must stop.
+func (r *Runner) fetching(ctx context.Context, h *held) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, min(r.left(h), fetchLimit))
+	go func() {
+		select {
+		case <-h.ending:
+		case <-r.stopping:
+		case <-ctx.Done():
+		}
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 // turns runs the turn, and one more in its session for each batch of steers.

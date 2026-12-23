@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/progamesigner/skirnir/internal/huginn"
 )
 
 // tree lists what is under the folder's part, by paths relative to it.
@@ -71,6 +75,69 @@ func TestAnInputThatCannotBeFetchedFailsTheRun(t *testing.T) {
 		same(t, result["status"], "failed")
 		if !strings.HasPrefix(result["error"].(string), reason) {
 			t.Fatal(result["error"])
+		}
+		if _, again := result["retry_after"]; again {
+			t.Fatal("the run is tried again, though the file will not come")
+		}
+	}
+}
+
+func TestAnInputIsFetchedAgainWhileHuginnMayStillSendIt(t *testing.T) {
+	inputs := claimOptions{inputs: []object{input("b1", "text/plain", 3, "a.txt")}}
+	e := newEnv(t)
+	e.huginn.blobs = map[string]string{"b1": "one"}
+	e.huginn.refuseFetches = tries - 1
+	result := e.attempt("f8", object{"prompt": "read"}, inputs)
+	same(t, result["status"], "succeeded")
+	same(t, result["output"].(object)["text"], `{"a.txt":"one"}`)
+
+	// NOTE: no harness ran, so Huginn may offer the run to a runner again
+	e = newEnv(t)
+	e.huginn.refuseFetches = tries
+	result = e.attempt("f9", object{"prompt": "read"}, inputs)
+	same(t, [2]any{result["status"], result["retry_after"]}, [2]any{"failed", 0})
+	if e.called() {
+		t.Fatal("a harness ran without its input")
+	}
+}
+
+func TestAHangingInputDownloadEndsWithTheAttemptOrItsLimit(t *testing.T) {
+	defer func(l time.Duration) { fetchLimit = l }(fetchLimit)
+	stopping := make(chan struct{})
+	close(stopping)
+	for name, c := range map[string]struct {
+		stopping    chan struct{}
+		cancelAfter int
+		seconds     float64
+		limit       time.Duration
+		error       string
+		again       bool
+	}{
+		"Skírnir stops":  {stopping: stopping, error: ShuttingDown, again: true},
+		"Huginn cancels": {cancelAfter: 2, error: "cancelled in Huginn"},
+		"out of time":    {seconds: 2, error: PastDeadline},
+		"over the limit": {limit: 300 * time.Millisecond, error: "fetching the run's files took too long", again: true},
+	} {
+		e := newEnv(t)
+		e.huginn.stuck, e.huginn.cancelAfter = "/blobs/b1", c.cancelAfter
+		if fetchLimit = time.Minute; c.limit > 0 {
+			fetchLimit = c.limit
+		}
+		r := e.runner()
+		r.stopping = c.stopping
+		inputs := claimOptions{seconds: c.seconds, inputs: []object{input("b1", "text/plain", 3, "a.txt"), input("b1", "text/plain", 3, "b.txt")}}
+		started := time.Now()
+		r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("f13", object{"prompt": "read"}, inputs)))
+		if took := time.Since(started); took > 4*time.Second {
+			t.Errorf("%s: the download went on for %s", name, took)
+		}
+		want := object{"status": "failed", "error": c.error}
+		if c.again {
+			want["retry_after"] = 0
+		}
+		same(t, e.huginn.results["f13"], want)
+		if e.called() {
+			t.Errorf("%s: a harness ran without its input", name)
 		}
 	}
 }

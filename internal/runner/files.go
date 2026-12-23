@@ -31,6 +31,9 @@ const (
 // Huginn's limit for one file; tests lower it.
 var largest int64 = 20 << 20
 
+// How long fetching all of a run's inputs may take.
+var fetchLimit = 10 * time.Minute
+
 func init() {
 	// NOTE: Go's own table lacks these; a system's mime.types may differ
 	for ext, kind := range map[string]string{".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv"} {
@@ -43,7 +46,11 @@ const AskForFiles = "To hand files back, put them in " + outbox + "/ in the work
 	"each is delivered when the turn ends."
 
 // inputError says an input file of the run could not be fetched.
-type inputError struct{ message string }
+type inputError struct {
+	message string
+	// Huginn may still send it to a later attempt.
+	again bool
+}
 
 func (e *inputError) Error() string { return e.message }
 
@@ -72,15 +79,27 @@ func receive(ctx context.Context, client *huginn.Client, claim *huginn.Claim, cw
 	for i, input := range claim.Run.Inputs {
 		fallback := fmt.Sprintf("input-%d%s", i+1, suffix(input.MIME))
 		name := inboxName(input.Name, fallback, names)
-		if err := fetch(ctx, client, claim, root, input.Blob, path.Join(inbox, name), owner); err != nil {
+		wait := retryPause
+		for try := 1; ; try++ {
+			err := fetch(ctx, client, claim, root, input.Blob, path.Join(inbox, name), owner)
+			if err == nil {
+				break
+			}
+			var refused *huginn.RefusedError
+			var local *fs.PathError
+			again := !errors.As(err, &refused) && !errors.As(err, &local)
 			switch {
 			case errors.Is(err, huginn.ErrMissingBlob):
-				return "", &inputError{name + " is no longer in Huginn"}
+				return "", &inputError{name + " is no longer in Huginn", false}
 			case errors.Is(err, huginn.ErrLost), ctx.Err() != nil:
 				return "", err
-			default:
-				return "", &inputError{fmt.Sprintf("fetching %s failed: %v", name, err)}
+			case !again || try == tries:
+				return "", &inputError{fmt.Sprintf("fetching %s failed: %v", name, err), again}
 			}
+			if !sleep(ctx, wait) {
+				return "", ctx.Err()
+			}
+			wait *= 2
 		}
 		names = append(names, name)
 		listed = append(listed, fmt.Sprintf("%s (%s, %d bytes)", name, input.MIME, input.Size))

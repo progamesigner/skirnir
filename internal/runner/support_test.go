@@ -76,6 +76,8 @@ type fakeHuginn struct {
 	runStatus string
 	blobs     map[string]string
 	uploads   []upload
+	// Input files answered 502 before one is sent.
+	refuseFetches int
 	// Uploads answered 500 before one is taken.
 	refuseUploads int
 	events        map[string][]object
@@ -86,10 +88,20 @@ type fakeHuginn struct {
 	refuseOutputs bool
 	// Renewals answered with something that is not a lease, as a broken proxy would.
 	garbled int
-	asked   [][]string
+	// Requests whose path ends so wait long for their answer; set before the first one.
+	stuck string
+	asked [][]string
 }
 
 func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if f.stuck != "" && strings.HasSuffix(r.URL.Path, f.stuck) {
+		select {
+		case <-time.After(8 * time.Second):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	answer := func(status int, body any) {
@@ -97,7 +109,6 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
 	}
-	body, _ := io.ReadAll(r.Body)
 	var sent object
 	_ = json.Unmarshal(body, &sent)
 	path := strings.TrimPrefix(r.URL.EscapedPath(), "/huginn")
@@ -194,6 +205,9 @@ func (f *fakeHuginn) blob(w http.ResponseWriter, r *http.Request, body []byte, a
 		blob := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		data, ok := f.blobs[blob]
 		switch {
+		case f.refuseFetches > 0:
+			f.refuseFetches--
+			answer(502, object{"error": "try later"})
 		case strings.HasPrefix(blob, "gone"):
 			answer(404, object{"error": "RUN_BLOB_NOT_FOUND"})
 		case !ok:
