@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,9 @@ import (
 
 	"github.com/progamesigner/skirnir/internal/proc"
 )
+
+// notes is the directory beside the workspaces with an empty file for each one Skírnir made.
+const notes = ".skirnir"
 
 var unsafeKey = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
@@ -110,6 +115,13 @@ func (w *Workspaces) make(path string) error {
 			return err
 		}
 	}
+	if err := os.Mkdir(filepath.Join(w.root, notes), 0o700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	// NOTE: noted first, so there is never a workspace the sweep does not know
+	if err := os.WriteFile(w.note(filepath.Base(path)), nil, 0o600); err != nil {
+		return err
+	}
 	if err := os.Mkdir(path, 0o700); err != nil && !os.IsExist(err) {
 		return err
 	}
@@ -125,11 +137,20 @@ func (w *Workspaces) Remove(key string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.keys[key] == nil {
-		_ = os.RemoveAll(w.Path(key))
+		w.delete(filepath.Base(w.Path(key)))
 	}
 }
 
-// Sweep deletes the directories no run has held for the idle time.
+// note is where Skírnir notes that it made the directory of that name.
+func (w *Workspaces) note(name string) string { return filepath.Join(w.root, notes, name) }
+
+func (w *Workspaces) delete(name string) {
+	if os.RemoveAll(filepath.Join(w.root, name)) == nil {
+		_ = os.Remove(w.note(name))
+	}
+}
+
+// Sweep deletes the workspaces no run has held for the idle time, and nothing else there.
 func (w *Workspaces) Sweep() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -137,17 +158,19 @@ func (w *Workspaces) Sweep() {
 	for key := range w.keys {
 		held[filepath.Base(w.Path(key))] = true
 	}
-	entries, err := os.ReadDir(w.root)
+	noted, err := os.ReadDir(filepath.Join(w.root, notes))
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().Add(-w.idle)
-	for _, entry := range entries {
-		if held[entry.Name()] || !entry.IsDir() {
+	for _, entry := range noted {
+		if held[entry.Name()] {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && info.ModTime().Before(cutoff) {
-			_ = os.RemoveAll(filepath.Join(w.root, entry.Name()))
+		info, err := os.Lstat(filepath.Join(w.root, entry.Name()))
+		gone := errors.Is(err, fs.ErrNotExist)
+		if gone || err == nil && info.IsDir() && info.ModTime().Before(cutoff) {
+			w.delete(entry.Name())
 		}
 	}
 }

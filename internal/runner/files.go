@@ -230,7 +230,9 @@ func inboxName(name *string, fallback string, taken []string) string {
 	ext := path.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	candidate := base
-	for number := 2; slices.Contains(taken, candidate); number++ {
+	// NOTE: macOS and Windows take names that differ only in case for one file
+	same := func(name string) bool { return strings.EqualFold(name, candidate) }
+	for number := 2; slices.ContainsFunc(taken, same); number++ {
 		candidate = fmt.Sprintf("%s-%d%s", stem, number, ext)
 	}
 	return candidate

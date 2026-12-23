@@ -140,6 +140,13 @@ func TestInputNamesAreOnesEveryOSTakes(t *testing.T) {
 	}
 }
 
+func TestInputNamesDifferInMoreThanCase(t *testing.T) {
+	// NOTE: macOS and Windows take these two for one file
+	name := "report.pdf"
+	same(t, inboxName(&name, "input-2.pdf", []string{"Report.pdf"}), "report-2.pdf")
+	same(t, inboxName(&name, "input-3.pdf", []string{"Report.pdf", "REPORT-2.PDF"}), "report-3.pdf")
+}
+
 func TestAnInputReplacesWhatARunLeftInItsPlace(t *testing.T) {
 	e := newEnv(t)
 	victim := e.path("victim.txt")

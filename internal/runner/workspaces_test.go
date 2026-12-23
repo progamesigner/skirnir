@@ -96,7 +96,11 @@ func TestASweepDeletesIdleWorkspacesOnly(t *testing.T) {
 	root := t.TempDir()
 	w := NewWorkspaces(root, time.Minute, nil)
 	for _, key := range []string{"old", "fresh", "held"} {
-		os.Mkdir(w.Path(key), 0o755)
+		_, release, err := w.Hold(context.Background(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
 	}
 	past := time.Now().Add(-2 * time.Minute)
 	os.Chtimes(w.Path("old"), past, past)
@@ -107,9 +111,37 @@ func TestASweepDeletesIdleWorkspacesOnly(t *testing.T) {
 	entries, _ := os.ReadDir(root)
 	var left []string
 	for _, entry := range entries {
-		left = append(left, entry.Name())
+		if entry.Name() != ".skirnir" {
+			left = append(left, entry.Name())
+		}
 	}
 	want := []string{filepath.Base(w.Path("fresh")), filepath.Base(w.Path("held"))}
 	slices.Sort(want)
 	same(t, left, want)
+}
+
+func TestASweepLeavesWhatSkirnirDidNotMake(t *testing.T) {
+	root := t.TempDir()
+	past := time.Now().Add(-time.Hour)
+	// NOTE: the second is named as a workspace would be
+	theirs := []string{filepath.Join(root, "my-project"), filepath.Join(root, "app-0123456789ab")}
+	for _, dir := range theirs {
+		os.Mkdir(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "thesis.txt"), []byte("mine"), 0o644)
+		os.Chtimes(dir, past, past)
+	}
+	w := NewWorkspaces(root, time.Minute, nil)
+	_, release, err := w.Hold(context.Background(), "conv:c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Sweep()
+	release()
+	w.Remove("conv:c")
+	w.Sweep()
+	for _, dir := range theirs {
+		if !exists(filepath.Join(dir, "thesis.txt")) {
+			t.Fatal("a directory Skírnir did not make was deleted:", dir)
+		}
+	}
 }
