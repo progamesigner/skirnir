@@ -1,6 +1,6 @@
 # Skírnir
 
-Skírnir is a runner for [Huginn](https://github.com/progamesigner/huginn#runs-for-runners). It claims Huginn's runs and carries each one out with an agent CLI (a *harness*: codex, claude, copilot, opencode or agy) on the machine that holds your subscription logins. Huginn keeps the conversations, the identities and the memory scopes; Skírnir only holds the logins and runs the harnesses.
+Skírnir is a runner for [Huginn](https://github.com/progamesigner/huginn). It claims Huginn's runs and carries each one out with an agent CLI (a *harness*: codex, claude, copilot, opencode or agy) on the machine that holds your subscription logins. Huginn keeps the conversations, the identities and the memory scopes; Skírnir only holds the logins and runs the harnesses.
 
 Huginn never connects to Skírnir, so the machine needs no open port. Skírnir long-polls Huginn for attempts at its runs, renews each attempt's lease from the claim until its result is reported, and reports the result. When something goes wrong in between, it reports a failure at once, so the chat does not wait for the lease to lapse. [What happens to a run](docs/runs.md) says when that can still happen.
 
