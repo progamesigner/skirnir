@@ -16,7 +16,7 @@ A claimed attempt ends with a result. A harness that cannot start, a file that c
 
 A result needs Huginn to take it. Skírnir tries eight times over about two minutes. If Huginn refuses the result as it is, Skírnir reports a plain failure with Huginn's reason instead. If Huginn keeps answering 500 to a result that carries an answer, Skírnir reports a plain failure that quotes the start of the answer, because a lapsed lease would have the finished run done again. When none of this gets through, or when Skírnir is killed or its machine goes down, nobody renews the lease, and Huginn deals with the attempt once the lease lapses.
 
-A run is not done twice by Skírnir's doing. It tells Huginn to try again, with `retry_after: 0`, only when it knows the run has done nothing yet:
+Skírnir does not have a finished turn done twice. It asks Huginn to try again, with `retry_after: 0` or `rate_limited`, only when it knows no turn of the attempt has finished. In most of those cases no harness has started. A stop or a spent quota can also come in the middle of the first turn, and then the harness may already have acted: work that turn did, such as a push or a message, can happen again when the run is tried again.
 
 | What happened | What Skírnir reports |
 | --- | --- |
