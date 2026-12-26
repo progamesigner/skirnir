@@ -529,3 +529,17 @@ func TestATurnStreamsItsMessagesAndToolCalls(t *testing.T) {
 		{"seq": 3, "event": "progress", "data": object{"text": "answer to " + AskForFiles + "\n\ntool"}},
 	})
 }
+
+func TestALostEventReplyRepeatsTheSequenceButReportsOneAnswer(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.dropFirstEventReply = true
+	text := "answer to " + AskForFiles + "\n\nhello"
+	same(t, e.attempt("s3", object{"prompt": "hello"}, none), object{
+		"status": "succeeded", "output": object{"text": text, "session": "fresh-session"},
+	})
+	same(t, e.huginn.eventSeqs, []int{1, 1})
+	same(t, e.huginn.events["s3"], []object{
+		{"seq": 1, "event": "progress", "data": object{"text": text}},
+	})
+	same(t, len(e.huginn.tried), 1)
+}

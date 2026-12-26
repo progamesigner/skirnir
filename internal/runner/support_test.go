@@ -82,8 +82,10 @@ type fakeHuginn struct {
 	// Input files answered 502 before one is sent.
 	refuseFetches int
 	// Uploads answered 500 before one is taken.
-	refuseUploads int
-	events        map[string][]object
+	refuseUploads       int
+	events              map[string][]object
+	dropFirstEventReply bool
+	eventSeqs           []int
 	// Handed out on every renewal until the runner lists them as consumed.
 	steers   []object
 	consumed []string
@@ -159,11 +161,18 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			last = held[len(held)-1]["seq"].(float64)
 		}
 		for _, e := range sent["events"].([]any) {
-			if event := e.(object); event["seq"].(float64) > last {
+			event := e.(object)
+			seq := event["seq"].(float64)
+			f.eventSeqs = append(f.eventSeqs, int(seq))
+			if seq > last {
 				held = append(held, event)
 			}
 		}
 		f.events[attempt] = held
+		if f.dropFirstEventReply {
+			f.dropFirstEventReply = false
+			panic(http.ErrAbortHandler)
+		}
 		accepted := 0.0
 		if len(held) > 0 {
 			accepted = held[len(held)-1]["seq"].(float64)
