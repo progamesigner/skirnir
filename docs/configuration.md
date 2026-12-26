@@ -30,6 +30,18 @@ In every path, `~` is the home directory of the user Skírnir runs as and `$NAME
 
 When the token comes from a variable, `skirnir serve` removes that variable from its own environment once it has read it.
 
+## Check for cancellation every five seconds
+
+For a local runner that should notice cancellations sooner, set this key at the top level of the YAML file that `serve` reads:
+
+```yaml
+renew_every: 5
+```
+
+If the service passes `-config FILE`, only that file applies. Otherwise use `~/.config/skirnir/config.yaml` for the account running Skírnir. Check the same file with `skirnir -config FILE check` and restart the runner when it is idle. Runners that omit the key still renew every 30 seconds.
+
+Each active attempt now sends about 12 periodic renewals a minute instead of two. Skírnir learns of a cancellation on the next successful renewal. A slow or failed request can delay that, and [stopping the harness](runs.md#stopping-the-harness) takes additional time.
+
 ## Executors
 
 Huginn asks for a run by executor name and treats the name as opaque. Each entry under `executors` decides what the name means on this machine: the harness, its account and its arguments. Skírnir claims attempts for exactly the names in its config.
