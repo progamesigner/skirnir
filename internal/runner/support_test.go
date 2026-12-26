@@ -69,12 +69,15 @@ type fakeHuginn struct {
 	// Renewals from which on the run counts as cancelled; 0 never.
 	cancelAfter int
 	// Asked on every renewal; the run counts as cancelled once it answers true.
-	cancelWhen func() bool
-	lost       bool
-	renewals   int
-	results    map[string]object
-	expect     int
-	reported   chan struct{}
+	cancelWhen           func() bool
+	lost                 bool
+	renewals             int
+	results              map[string]object
+	reports              []object
+	resultFault          func(int) int
+	dropFirstResultReply bool
+	expect               int
+	reported             chan struct{}
 	// What becomes of the run; empty ends it with the attempt's status.
 	runStatus string
 	blobs     map[string]string
@@ -204,6 +207,13 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 	default:
 		f.tried = append(f.tried, time.Now())
+		f.reports = append(f.reports, sent)
+		if f.resultFault != nil {
+			if status := f.resultFault(len(f.reports)); status != 0 {
+				answer(status, object{"error": "lost"})
+				return
+			}
+		}
 		error, _ := sent["error"].(string)
 		if _, output := sent["output"]; (f.refuseOutputs && output) || (f.refuseLost && sent["reason"] == "session_lost") || len([]rune(error)) > 4000 {
 			answer(422, object{"error": "VALIDATION_ERROR"})
@@ -213,9 +223,23 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			answer(500, object{"error": "INTERNAL"})
 			return
 		}
-		f.results[attempt] = sent
-		if len(f.results) == f.expect {
-			close(f.reported)
+		if previous, ok := f.results[attempt]; ok {
+			if previous["status"] != sent["status"] {
+				answer(409, object{"error": "already ended"})
+				return
+			}
+		} else {
+			f.results[attempt] = sent
+			if len(f.results) == f.expect {
+				close(f.reported)
+			}
+			if f.dropFirstResultReply {
+				f.dropFirstResultReply = false
+				w.WriteHeader(http.StatusOK)
+				io.WriteString(w, `{"attempt":`)
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			}
 		}
 		run := f.runStatus
 		if run == "" {

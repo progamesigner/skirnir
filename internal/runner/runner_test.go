@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -542,4 +543,60 @@ func TestALostEventReplyRepeatsTheSequenceButReportsOneAnswer(t *testing.T) {
 		{"seq": 1, "event": "progress", "data": object{"text": text}},
 	})
 	same(t, len(e.huginn.tried), 1)
+}
+
+func TestALostResultReplyRepeatsOnlyTheReport(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.dropFirstResultReply = true
+	e.serve(1, claimFor("s4", object{"prompt": "hello"}, claimOptions{mode: "isolated"}))
+	want := object{"status": "succeeded", "output": object{"text": "answer to " + AskForFiles + "\n\nhello", "session": "fresh-session"}}
+	same(t, e.huginn.reports, []object{want, want})
+	same(t, e.huginn.results, map[string]object{"s4": want})
+	same(t, e.huginn.eventSeqs, []int{1})
+	turns, _ := os.ReadFile(e.path("work", "turns.log"))
+	same(t, strings.Fields(string(turns)), []string{"hello"})
+	same(t, exists(e.folder("run:run-s4")), false)
+}
+
+func TestAnInterruptedReportLeavesTheRunToHuginn(t *testing.T) {
+	for _, run := range []string{"cancelled", "taken over"} {
+		t.Run(run, func(t *testing.T) {
+			e := newEnv(t)
+			e.huginn.resultFault = func(n int) int {
+				if n == 1 {
+					panic(http.ErrAbortHandler)
+				}
+				if run == "taken over" {
+					return 409
+				}
+				e.huginn.runStatus = "cancelled"
+				return 0
+			}
+			got := e.attempt("s5", object{"prompt": "hi"}, claimOptions{mode: "isolated"})
+			same(t, len(e.huginn.reports), 2)
+			same(t, e.huginn.reports[0]["status"], "succeeded")
+			same(t, e.huginn.reports[1], e.huginn.reports[0])
+			same(t, e.turns("s5"), 1)
+			same(t, exists(e.folder("run:run-s5")), run == "taken over")
+			if run == "taken over" {
+				same(t, got, object{})
+			} else {
+				same(t, got, e.huginn.reports[0])
+			}
+		})
+	}
+}
+
+func TestLosingTheAttemptStopsEvenAFallbackReport(t *testing.T) {
+	e := newEnv(t)
+	e.huginn.breakOutputs = true
+	e.huginn.resultFault = func(n int) int {
+		if n > reportTries {
+			return 409
+		}
+		return 0
+	}
+	same(t, e.attempt("s6", object{"prompt": "hi"}, none), object{})
+	same(t, len(e.huginn.reports), reportTries+1)
+	same(t, e.huginn.reports[reportTries]["status"], "failed")
 }

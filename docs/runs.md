@@ -14,7 +14,9 @@ A *run* is one piece of work Huginn queues, such as answering a chat message. An
 
 A claimed attempt ends with a result. A harness that cannot start, a file that cannot be fetched and a crash inside Skírnir itself are all reported as a failure at once, so the chat does not wait for the lease to lapse.
 
-A result needs Huginn to take it. Skírnir tries eight times over about two minutes. If Huginn refuses the result as it is, Skírnir reports a plain failure with Huginn's reason instead. If Huginn keeps answering 500 to a result that carries an answer, Skírnir reports a plain failure that quotes the start of the answer, because a lapsed lease would have the finished run done again. When none of this gets through, or when Skírnir is killed or its machine goes down, nobody renews the lease, and Huginn deals with the attempt once the lease lapses.
+A result needs Huginn to take it. Skírnir tries eight times over about two minutes. If the reply breaks off, Skírnir sends the same result again. Huginn can acknowledge a result it already took. If Huginn answers 404 or 409, Skírnir stops reporting, even when sending a fallback failure.
+
+If Huginn rejects the contents of the result, Skírnir reports a plain failure with Huginn's reason instead. If Huginn keeps answering 500 to a result that carries an answer, Skírnir reports a plain failure that quotes the start of the answer, because a lapsed lease would have the finished run done again. When none of this gets through, or when Skírnir is killed or its machine goes down, nobody renews the lease, and Huginn deals with the attempt once the lease lapses.
 
 Skírnir does not have a finished turn done twice. It asks Huginn to try again, with `retry_after: 0` or `rate_limited`, only when it knows no turn of the attempt has finished. In most of those cases no harness has started. A stop or a spent quota can also come in the middle of the first turn, and then the harness may already have acted: work that turn did, such as a push or a message, can happen again when the run is tried again.
 

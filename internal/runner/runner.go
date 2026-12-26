@@ -643,7 +643,12 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 			reasons = append([]string{reasons[0] + "\n\nThe answer began: " + start(text, answerLimit)}, reasons...)
 		}
 		for _, plain := range reasons {
-			if reported, err := r.client.Report(ctx, h.claim, failed(clip(plain))); err == nil {
+			reported, err := r.client.Report(ctx, h.claim, failed(clip(plain)))
+			if errors.Is(err, huginn.ErrLost) {
+				h.log.Warn("Huginn refused the result")
+				return nil
+			}
+			if err == nil {
 				h.log.Error("Huginn could not take the result", "error", last)
 				return reported
 			}
