@@ -233,6 +233,10 @@ func (c *Client) call(ctx context.Context, method, path, token string, body, int
 		return err
 	}
 	defer response.Body.Close()
+	// NOTE: a lost attempt needs no result retry even if the response body breaks off.
+	if _, reporting := into.(*Reported); reporting && lost(response.StatusCode) {
+		return ErrLost
+	}
 	// NOTE: Huginn answers small JSON; a larger body is not one of its answers
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
@@ -284,11 +288,15 @@ func attemptPath(claim *Claim, rest string) string {
 	return "/v1/attempts/" + url.PathEscape(claim.Attempt.ID) + "/" + rest
 }
 
+func lost(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusConflict
+}
+
 // check turns an answer into ErrLost, a RefusedError, a passing error, or nil.
 func check(response *http.Response, body []byte) error {
 	status := response.StatusCode
 	switch {
-	case status == http.StatusNotFound || status == http.StatusConflict:
+	case lost(status):
 		return fmt.Errorf("%w: %s", ErrLost, truncate(body))
 	// NOTE: 408 and 429 pass with time; any other 4xx answers the same request the same way
 	case status >= 400 && status < 500 && status != 408 && status != 429:

@@ -74,7 +74,7 @@ type fakeHuginn struct {
 	renewals             int
 	results              map[string]object
 	reports              []object
-	resultFault          func(int) int
+	resultFault          func(http.ResponseWriter, int) bool
 	dropFirstResultReply bool
 	expect               int
 	reported             chan struct{}
@@ -208,11 +208,8 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.tried = append(f.tried, time.Now())
 		f.reports = append(f.reports, sent)
-		if f.resultFault != nil {
-			if status := f.resultFault(len(f.reports)); status != 0 {
-				answer(status, object{"error": "lost"})
-				return
-			}
+		if f.resultFault != nil && f.resultFault(w, len(f.reports)) {
+			return
 		}
 		error, _ := sent["error"].(string)
 		if _, output := sent["output"]; (f.refuseOutputs && output) || (f.refuseLost && sent["reason"] == "session_lost") || len([]rune(error)) > 4000 {
@@ -235,10 +232,7 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if f.dropFirstResultReply {
 				f.dropFirstResultReply = false
-				w.WriteHeader(http.StatusOK)
-				io.WriteString(w, `{"attempt":`)
-				w.(http.Flusher).Flush()
-				panic(http.ErrAbortHandler)
+				interruptReply(w, http.StatusOK)
 			}
 		}
 		run := f.runStatus
@@ -247,6 +241,13 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(200, object{"attempt": sent["status"], "run": run})
 	}
+}
+
+func interruptReply(w http.ResponseWriter, status int) {
+	w.WriteHeader(status)
+	io.WriteString(w, "{")
+	w.(http.Flusher).Flush()
+	panic(http.ErrAbortHandler)
 }
 
 func (f *fakeHuginn) blob(w http.ResponseWriter, r *http.Request, body []byte, answer func(int, any)) {

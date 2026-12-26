@@ -562,15 +562,16 @@ func TestAnInterruptedReportLeavesTheRunToHuginn(t *testing.T) {
 	for _, run := range []string{"cancelled", "taken over"} {
 		t.Run(run, func(t *testing.T) {
 			e := newEnv(t)
-			e.huginn.resultFault = func(n int) int {
+			e.huginn.resultFault = func(w http.ResponseWriter, n int) bool {
 				if n == 1 {
 					panic(http.ErrAbortHandler)
 				}
 				if run == "taken over" {
-					return 409
+					w.WriteHeader(http.StatusConflict)
+					return true
 				}
 				e.huginn.runStatus = "cancelled"
-				return 0
+				return false
 			}
 			got := e.attempt("s5", object{"prompt": "hi"}, claimOptions{mode: "isolated"})
 			same(t, len(e.huginn.reports), 2)
@@ -590,13 +591,35 @@ func TestAnInterruptedReportLeavesTheRunToHuginn(t *testing.T) {
 func TestLosingTheAttemptStopsEvenAFallbackReport(t *testing.T) {
 	e := newEnv(t)
 	e.huginn.breakOutputs = true
-	e.huginn.resultFault = func(n int) int {
+	e.huginn.resultFault = func(w http.ResponseWriter, n int) bool {
 		if n > reportTries {
-			return 409
+			w.WriteHeader(http.StatusConflict)
+			return true
 		}
-		return 0
+		return false
 	}
 	same(t, e.attempt("s6", object{"prompt": "hi"}, none), object{})
 	same(t, len(e.huginn.reports), reportTries+1)
 	same(t, e.huginn.reports[reportTries]["status"], "failed")
+}
+
+func TestALostAttemptStopsReportsEvenWhenTheReplyBreaksOff(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusConflict} {
+		for _, fallback := range []bool{false, true} {
+			e := newEnv(t)
+			e.huginn.breakOutputs = fallback
+			want := 1
+			if fallback {
+				want += reportTries
+			}
+			e.huginn.resultFault = func(w http.ResponseWriter, n int) bool {
+				if n >= want {
+					interruptReply(w, status)
+				}
+				return false
+			}
+			same(t, e.attempt("s7", object{"prompt": "hi"}, none), object{})
+			same(t, len(e.huginn.reports), want)
+		}
+	}
 }
