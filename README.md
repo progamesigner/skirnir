@@ -105,6 +105,6 @@ The tests run the runner against a fake Huginn and a fake harness, so they need 
 
 ## License
 
-The source code and documentation for Skírnir are licensed under the [Apache License 2.0](LICENSE). Third-party materials retain their own licenses.
+The source code and documentation for Skírnir are licensed under the [Apache License 2.0](LICENSE). Third-party licenses are included in the separate release license archive.
 
 Copyright (c) 2026 Yang Sheng Han

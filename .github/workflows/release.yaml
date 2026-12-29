@@ -75,6 +75,15 @@ jobs:
       run: |
         tag="v$(cat VERSION)"
         go build -trimpath -ldflags "-s -w -X main.version=$tag" -o "dist/skirnir_${tag}_${GOOS}_${GOARCH}$(go env GOEXE)" ./cmd/skirnir
+    - name: Collect licenses for all platforms
+      run: |
+        dist=$PWD/dist
+        mkdir -p "$dist/licenses/go"
+        cp LICENSE "$dist/licenses/"
+        cp "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/PATENTS" "$dist/licenses/go/"
+        go mod vendor -o "$RUNNER_TEMP/vendor"
+        cd "$RUNNER_TEMP/vendor"
+        find . -type f \( -name 'LICEN[CS]E*' -o -name 'COPYING*' -o -name 'NOTICE*' -o -name 'PATENTS*' \) -exec cp --parents {} "$dist/licenses/" \;
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: skirnir-${{ strategy.job-index }}
@@ -97,7 +106,10 @@ jobs:
       with:
         path: dist
         merge-multiple: true
-    - run: cd dist && sha256sum skirnir_* > SHA256SUMS
+    - run: |
+        cd dist
+        tar --remove-files -czf "skirnir_${GITHUB_REF_NAME}_licenses.tar.gz" licenses
+        sha256sum skirnir_* > SHA256SUMS
     - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-checksums: dist/SHA256SUMS
