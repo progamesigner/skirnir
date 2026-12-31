@@ -47,6 +47,41 @@ func TestAnArgumentAfterTheCommandIsRefused(t *testing.T) {
 	}
 }
 
+func TestASecondSignalEndsSkirnirAtOnce(t *testing.T) {
+	reported := make(chan struct{}, 10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/attempts" {
+			fmt.Fprint(w, `{"attempt": {"id": "a", "executor": "gone"}, "run": {"id": "r"}, "token": "k"}`)
+			return
+		}
+		reported <- struct{}{}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	text := fmt.Sprintf("huginn: %s\nstate_dir: %q\nexecutors: {codex: {harness: codex}}\n", server.URL, t.TempDir())
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := skirnir(t, "-config "+path+" serve")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = cmd.Wait() }()
+	// NOTE: Huginn takes no result, so the first signal leaves Skírnir trying again
+	for range 2 {
+		<-reported
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("Skírnir went on after the second signal")
+	}
+}
+
 func TestAClosedTerminalStopsServingGently(t *testing.T) {
 	if signal.Ignored(syscall.SIGHUP) {
 		t.Skip("hangups are ignored here, as under nohup")

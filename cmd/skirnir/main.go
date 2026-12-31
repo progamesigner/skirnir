@@ -123,6 +123,8 @@ func serve(path string, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
+	// NOTE: a second signal then ends Skírnir at once, as it would any program
+	context.AfterFunc(ctx, stop)
 	log.Info("serving", "huginn", c.BaseURL(), "executors", len(c.Executors), "version", versionOf())
 	runner.New(c, huginn.New(c.BaseURL(), token), owner, log).Serve(ctx)
 	return nil

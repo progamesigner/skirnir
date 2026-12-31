@@ -75,7 +75,7 @@ A line with `msg="claiming failed"` means Skírnir cannot reach Huginn or Huginn
 
 ## Everyday use
 
-- Stop Skírnir with Ctrl+C, SIGTERM or SIGHUP. It claims nothing more, stops the harnesses that are running and reports their attempts as failed before it exits. [Stopping the harness](docs/runs.md#stopping-the-harness) says which of those runs Huginn offers again.
+- Stop Skírnir with Ctrl+C, SIGTERM or SIGHUP. It claims nothing more, stops the harnesses that are running and reports their attempts as failed before it exits. A second signal ends it at once, without reporting them. [Stopping the harness](docs/runs.md#stopping-the-harness) says which of those runs Huginn offers again.
 - To serve more accounts or harnesses, add entries under `executors` and restart. Use `skirnir -config FILE serve` to run from another config file.
 - To see what a harness printed during an attempt, open `<state_dir>/attempts/<attempt id>.jsonl`. `state_dir` is `~/.local/state/skirnir` unless the config says otherwise.
 - The files of a conversation's runs are under `workspaces`, one directory per conversation. Skírnir deletes a workspace that no run has used for 14 days.
