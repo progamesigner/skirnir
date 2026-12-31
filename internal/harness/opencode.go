@@ -14,6 +14,7 @@ type Opencode struct {
 	base
 	// A message streams as several parts; the answer is the last message's.
 	message any
+	answer  strings.Builder
 }
 
 func (o *Opencode) Launch(ctx context.Context, turn Turn) (Launch, error) {
@@ -106,9 +107,11 @@ func (o *Opencode) Line(line string) []Event {
 			return nil
 		}
 		if part["messageID"] != o.message {
-			o.message, o.outcome.Text = part["messageID"], ""
+			o.message = part["messageID"]
+			o.answer.Reset()
 		}
-		o.outcome.Text += written
+		o.answer.WriteString(written)
+		o.outcome.Text = o.answer.String()
 		return said(written)
 	case "tool_use":
 		// NOTE: opencode tells of a tool once, when it is done

@@ -31,6 +31,7 @@ type Agy struct {
 	// A loaded session replays its history before agy answers session/load.
 	replaying bool
 	finished  bool
+	answer    strings.Builder
 }
 
 func (a *Agy) Listens() bool { return true }
@@ -229,11 +230,11 @@ func (a *Agy) Line(line string) []Event {
 			if reason != "end_turn" {
 				a.outcome.Failure = "agy stopped the turn: " + text(reason, "")
 			} else {
-				a.outcome.answered()
+				a.outcome.Answer = new(a.answer.String())
 			}
 		} else {
 			// NOTE: a loaded session replays its history before this answer
-			a.outcome.Text = ""
+			a.answer.Reset()
 		}
 	case !isRequest && failure != nil:
 		a.finished = true
@@ -259,7 +260,7 @@ func (a *Agy) update(update map[string]any) []Event {
 		if !ok {
 			return nil
 		}
-		a.outcome.Text += chunk
+		a.answer.WriteString(chunk)
 		if a.replaying {
 			return nil
 		}
@@ -267,7 +268,7 @@ func (a *Agy) update(update map[string]any) []Event {
 		return []Event{{"delta", map[string]any{"text": chunk}}}
 	case "tool_call":
 		// NOTE: the answer is what the agent wrote after its last tool call
-		a.outcome.Text = ""
+		a.answer.Reset()
 		if a.replaying {
 			return nil
 		}
@@ -292,6 +293,7 @@ func (a *Agy) update(update map[string]any) []Event {
 
 func (a *Agy) Outcome() Outcome {
 	outcome := a.outcome
+	outcome.Text = a.answer.String()
 	if !a.finished {
 		outcome.Failure = "agy ended before the turn finished"
 	}
