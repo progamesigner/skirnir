@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -352,11 +353,16 @@ func TestAHarnessThatCannotStartFailsTheRun(t *testing.T) {
 	executor := r.config.Executors["claude"]
 	executor.Command = e.path("missing")
 	r.config.Executors["claude"] = executor
+	var logged strings.Builder
+	r.log = slog.New(slog.NewTextHandler(&logged, nil))
 	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l4", object{"prompt": "hi"}, claimOptions{executor: "claude"})))
 	result := e.huginn.results["l4"]
 	same(t, result["status"], "failed")
 	if !strings.Contains(result["error"].(string), "cannot start") {
 		t.Fatal(result["error"])
+	}
+	if !strings.Contains(logged.String(), "cannot start") {
+		t.Fatal(logged.String())
 	}
 }
 

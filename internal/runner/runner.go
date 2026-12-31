@@ -606,7 +606,11 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 		var refused *huginn.RefusedError
 		switch {
 		case err == nil:
-			h.log.Info("reported", "status", result.Status)
+			log := h.log.With("status", result.Status)
+			if result.Error != "" {
+				log = log.With("error", result.Error)
+			}
+			log.Info("reported")
 			return reported
 		case errors.Is(err, huginn.ErrLost):
 			h.log.Warn("Huginn refused the result")
