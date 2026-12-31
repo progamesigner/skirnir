@@ -145,10 +145,12 @@ func TestAFailedClaudeTurnReportsWhyAndItsSession(t *testing.T) {
 	})
 }
 
-func TestAClaudeThatCannotStartReportsWhatItPrinted(t *testing.T) {
-	e := newEnv(t)
-	same(t, e.attempt("d4", object{"prompt": "please unauthorized"}, claimOptions{executor: "claude"}),
-		object{"status": "failed", "error": "Invalid API key - please run /login"})
+func TestAHarnessThatCannotStartReportsWhatItPrinted(t *testing.T) {
+	for _, executor := range []string{"codex", "claude", "copilot", "opencode"} {
+		e := newEnv(t)
+		same(t, e.attempt("d4", object{"prompt": "please unauthorized"}, claimOptions{executor: executor}),
+			object{"status": "failed", "error": "Error: Invalid API key - please run /login"})
+	}
 }
 
 func TestACancelledClaudeTurnKeepsItsSession(t *testing.T) {

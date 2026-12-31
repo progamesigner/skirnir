@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/progamesigner/skirnir/internal/harness"
 	"github.com/progamesigner/skirnir/internal/huginn"
 	"github.com/progamesigner/skirnir/internal/proc"
 )
@@ -261,6 +262,12 @@ func TestASpentQuotaIsReportedAsARateLimit(t *testing.T) {
 		}
 		same(t, [2]any{result["reason"], result["retry_after"]}, [2]any{reason, retryAfter})
 	}
+}
+
+func TestTextBeforeTheSessionIsNoRateLimit(t *testing.T) {
+	r := newEnv(t).runner()
+	result := r.failure(r.config.Executors["codex"], harness.Outcome{Printed: "my prompt on a quota"}, nil, 2, "")
+	same(t, [2]string{result.Error, result.Reason}, [2]string{"my prompt on a quota", ""})
 }
 
 func TestASpentQuotaFailsTheAttemptAndClaimsGoOn(t *testing.T) {

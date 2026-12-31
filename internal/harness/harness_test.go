@@ -129,6 +129,20 @@ func TestCopilotTellsOfItsMessagesAndTools(t *testing.T) {
 	check(t, events, slices.Concat(tools("bash", "started", "finished"), said("done")))
 }
 
+func TestTextBeforeTheSessionIsKeptApartFromErrors(t *testing.T) {
+	refusal := "error: unexpected argument '--x' found"
+	for _, name := range []string{"codex", "copilot", "opencode"} {
+		for want, lines := range map[string][]any{
+			"no login":               {"checking for updates", "no login", ""},
+			refusal:                  {"my prompt", refusal, "", "For more information, try '--help'."},
+			strings.Repeat("x", 500): {strings.Repeat("x", 9000)},
+		} {
+			_, outcome := fold(For(executor(name)), lines...)
+			check(t, [2]string{outcome.Printed, outcome.LastError}, [2]string{want, ""})
+		}
+	}
+}
+
 func TestCopilotAndOpencodeIgnoreNoise(t *testing.T) {
 	for _, name := range []string{"copilot", "opencode"} {
 		_, outcome := fold(For(executor(name)), "not json", "[]")

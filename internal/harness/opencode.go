@@ -94,6 +94,7 @@ func (o *Opencode) accountServers(ctx context.Context, turn Turn, env map[string
 func (o *Opencode) Line(line string) []Event {
 	found := parse(line)
 	if found == nil {
+		o.print(line)
 		return nil
 	}
 	if session, ok := str(found["sessionID"]); ok && session != "" {

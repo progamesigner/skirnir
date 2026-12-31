@@ -103,6 +103,15 @@ func env(name string) any {
 	return nil
 }
 
+// unauthorized says as text, before any session, that the login is gone.
+func unauthorized(mode string) {
+	if mode == "unauthorized" {
+		fmt.Printf("checking for updates\nquota %s\n", os.Getenv("HUGINN_JOB_TOKEN"))
+		fmt.Println("Error: Invalid API key - please run /login")
+		os.Exit(1)
+	}
+}
+
 func stdin() string {
 	data, _ := io.ReadAll(os.Stdin)
 	return string(data)
@@ -119,6 +128,7 @@ func codex() {
 	session := after("resume", "fresh-session")
 	call(prompt, map[string]any{"home": env("CODEX_HOME")})
 	mode := last(prompt)
+	unauthorized(mode)
 	turns, _ := os.OpenFile(record("turns.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	fmt.Fprintln(turns, mode)
 	turns.Close()
@@ -233,10 +243,7 @@ func claude() {
 	session := after("--resume", "fresh-session")
 	call(prompt, map[string]any{"home": env("CLAUDE_CONFIG_DIR"), "connectors": env("ENABLE_CLAUDEAI_MCP_SERVERS")})
 	mode := last(prompt)
-	if mode == "unauthorized" {
-		fmt.Println("Invalid API key - please run /login")
-		os.Exit(1)
-	}
+	unauthorized(mode)
 	if session == "gone" {
 		why := "No conversation found with session ID: " + session
 		fmt.Println(why)
@@ -293,6 +300,7 @@ func copilot() {
 		}
 	}
 	call(prompt, map[string]any{"home": env("COPILOT_HOME")})
+	unauthorized(last(prompt))
 	if session == "gone" {
 		fmt.Printf("Error: No session, task, or name matched '%s'.\n\nTo resume by name:  copilot --resume=<name>\n", session)
 		os.Exit(1)
@@ -331,6 +339,7 @@ func opencode() {
 	prompt := stdin()
 	session := after("--session", "ses_fresh")
 	call(prompt, map[string]any{"config": env("OPENCODE_CONFIG_CONTENT")})
+	unauthorized(last(prompt))
 	event := func(kind string, fields map[string]any) {
 		fields["type"], fields["sessionID"] = kind, session
 		emit(fields)

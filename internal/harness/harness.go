@@ -88,6 +88,8 @@ type Outcome struct {
 	// Set only when the turn itself failed; errors alone may precede a success.
 	Failure   string
 	LastError string
+	// The last line of text before the session opened, or the last that tells of an error.
+	Printed string
 	// The harness knows no session of the id it was to continue, so it did nothing.
 	SessionLost bool
 	// The account ran out of quota; Huginn rests the executor until it is back.
@@ -159,6 +161,15 @@ func (b *base) Outcome() Outcome {
 		outcome.Incomplete = outcome.Text == "" && outcome.LastError != ""
 	}
 	return outcome
+}
+
+// print keeps text from before the session; codex follows an error with its usage.
+func (b *base) print(line string) {
+	line = strings.TrimSpace(strings.ToValidUTF8(line[:min(len(line), 500)], ""))
+	isError := func(s string) bool { return strings.HasPrefix(strings.ToLower(s), "error") }
+	if b.outcome.Session == "" && line != "" && (isError(line) || !isError(b.outcome.Printed)) {
+		b.outcome.Printed = line
+	}
 }
 
 func (b *base) Listens() bool { return false }

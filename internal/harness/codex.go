@@ -75,6 +75,7 @@ func (c *Codex) Line(line string) []Event {
 		if c.outcome.Session == "" && strings.Contains(line, "no rollout found for ") {
 			c.outcome.lost(line)
 		}
+		c.print(line)
 		return nil
 	}
 	item := object(found["item"])

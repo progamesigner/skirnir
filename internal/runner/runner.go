@@ -392,7 +392,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 
 // reasonOf says why a harness did not end well.
 func reasonOf(executor config.Executor, outcome harness.Outcome, code int, stopped string) string {
-	return first(stopped, outcome.Failure, outcome.LastError, fmt.Sprintf("%s exited with %d before the turn finished", executor.Harness, code))
+	return first(stopped, outcome.Failure, outcome.LastError, outcome.Printed, fmt.Sprintf("%s exited with %d before the turn finished", executor.Harness, code))
 }
 
 // failure is the result of a turn that did not finish, after the turns that did.
@@ -414,7 +414,7 @@ func (r *Runner) failure(executor config.Executor, outcome harness.Outcome, fini
 	// NOTE: a stopped turn says nothing of the quota; after a finished turn, trying
 	// again elsewhere would repeat what the run already did
 	if stopped == "" && finished == nil {
-		limited, retryAfter := harness.RateLimit(reason)
+		limited, retryAfter := harness.RateLimit(first(outcome.Failure, outcome.LastError))
 		if outcome.RateLimited || limited {
 			result.Reason = "rate_limited"
 			result.RetryAfter = outcome.RetryAfter

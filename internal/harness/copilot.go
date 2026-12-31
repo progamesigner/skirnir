@@ -72,6 +72,7 @@ func (c *Copilot) Line(line string) []Event {
 		if c.outcome.Session == "" && strings.HasPrefix(line, "Error: No session, task, or name matched ") {
 			c.outcome.lost(line)
 		}
+		c.print(line)
 		return nil
 	}
 	data := object(found["data"])
