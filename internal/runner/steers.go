@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/progamesigner/skirnir/internal/huginn"
 )
@@ -16,6 +18,8 @@ type steering struct {
 
 	// NOTE: the keeper and the turns both renew; one at a time keeps the lists right
 	mu sync.Mutex
+	// When the last renewal Huginn took was sent, a time.Time; read without waiting for mu.
+	renewed atomic.Value
 	// Received and not yet handed to the harness, oldest first.
 	waiting []huginn.Steer
 	// Handed to the turn under way; a failed turn leaves them to the next attempt.
@@ -26,7 +30,9 @@ type steering struct {
 }
 
 func newSteering(client *huginn.Client, claim *huginn.Claim) *steering {
-	return &steering{client: client, claim: claim, seen: map[string]bool{}}
+	s := &steering{client: client, claim: claim, seen: map[string]bool{}}
+	s.renewed.Store(time.Now())
+	return s
 }
 
 // renew renews the lease, acknowledging the steers used so far.
@@ -34,10 +40,12 @@ func (s *steering) renew(ctx context.Context) (*huginn.Lease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sent := s.used[:min(len(s.used), huginn.MostConsumed)]
+	asked := time.Now()
 	lease, err := s.client.Renew(ctx, s.claim, sent)
 	if err != nil {
 		return nil, err
 	}
+	s.renewed.Store(asked)
 	s.used = s.used[len(sent):]
 	for _, steer := range lease.Steers {
 		if !s.seen[steer.ID] {
@@ -46,6 +54,11 @@ func (s *steering) renew(ctx context.Context) (*huginn.Lease, error) {
 		}
 	}
 	return lease, nil
+}
+
+// left is how much of the limit since the last renewal is left.
+func (s *steering) left(limit time.Duration) time.Duration {
+	return limit - time.Since(s.renewed.Load().(time.Time))
 }
 
 // take answers the waiting steers' texts, now handed to the next turn.

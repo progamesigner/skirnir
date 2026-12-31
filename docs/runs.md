@@ -102,6 +102,7 @@ Skírnir stops the harness when:
 
 - Huginn cancels the run, or no longer recognises the attempt;
 - Skírnir itself is told to stop;
+- Huginn has taken no renewal for 75 seconds, so that the harness is gone before the 90-second lease lapses and another attempt may begin;
 - the attempt has 25 seconds left before its deadline (a quarter of a shorter attempt's time), which leaves time to report before Huginn times the attempt out.
 
 The harness gets SIGTERM and ten seconds to exit before it is killed. On Windows, which has no signal a console program takes to stop gently, Skírnir ends the harness's Job Object at once.

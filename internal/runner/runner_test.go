@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/progamesigner/skirnir/internal/config"
 	"github.com/progamesigner/skirnir/internal/harness"
 	"github.com/progamesigner/skirnir/internal/huginn"
 	"github.com/progamesigner/skirnir/internal/proc"
@@ -124,6 +125,24 @@ func TestACancelledRunFailsThoughItsHarnessHadAnswered(t *testing.T) {
 }
 
 func TestALostAttemptStopsTheHarnessAndReportsNothing(t *testing.T) {
+	// NOTE: opencode's own look at the session, cut short, must not start the turn
+	stuck := newEnv(t)
+	stuck.huginn.lost = true
+	stuck.attempt("a17", object{"prompt": "hi", "session": "stuck"}, claimOptions{executor: "opencode"})
+	if _, err := os.Stat(stuck.path("state", "attempts", "a17.jsonl")); err == nil {
+		t.Error("the harness started after the attempt was lost")
+	}
+
+	// NOTE: here the renewal at the end of the turn is the first to hear of it
+	ended := newEnv(t)
+	ended.huginn.lost = true
+	r := ended.runner()
+	r.config.RenewEvery = 5
+	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("a18", object{"prompt": "hi"}, none)))
+	if refused := strings.Join(ended.huginn.refused, " "); strings.Contains(refused, "/result") || !strings.Contains(refused, "/lease") {
+		t.Error("asked Huginn for " + refused)
+	}
+
 	e := newEnv(t)
 	e.huginn.lost = true
 	same(t, e.attempt("a5", object{"prompt": "please hang"}, none), object{})
@@ -494,6 +513,55 @@ func TestAGarbledRenewalDoesNotEndTheRenewals(t *testing.T) {
 	if e.huginn.renewals <= 2 {
 		t.Fatal("renewals stopped after a garbled answer")
 	}
+}
+
+func TestAHarnessStopsBeforeALeaseThatIsNotRenewedLapses(t *testing.T) {
+	defer func(l time.Duration) { leaseLimit = l }(leaseLimit)
+	leaseLimit = time.Second
+	// NOTE: neither a renewal nor progress that hangs may hold up the stop or its report
+	for _, stuck := range []string{"", "/lease", "/events"} {
+		e := newEnv(t)
+		e.huginn.garbled, e.huginn.stuck = 1000, stuck
+		start := time.Now()
+		same(t, e.attempt("l13", object{"prompt": "please hang"}, claimOptions{seconds: 30})["error"], OutOfTouch)
+		if took := time.Since(start); took > 4*time.Second {
+			t.Errorf("%q: reported after %s", stuck, took)
+		}
+	}
+}
+
+func TestAnAttemptOutOfTouchReportsUntilItsDeadlineOnly(t *testing.T) {
+	r := newEnv(t).runner()
+	r.client = huginn.New("http://127.0.0.1:1", "runner-key")
+	claim := decode[huginn.Claim](t, claimFor("l23", nil, none))
+	claim.Attempt.Deadline = time.Now().Add(20 * time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	defer func(d time.Duration) { firstBackoff = d }(firstBackoff)
+	firstBackoff = 50 * time.Millisecond
+	start := time.Now()
+	r.report(ctx, &held{claim: claim, log: r.log}, failed("x"))
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("still reporting after %s", took)
+	}
+}
+
+func TestARenewalAtTheEndOfATurnKeepsTheHarnessToo(t *testing.T) {
+	defer func(l time.Duration) { leaseLimit = l }(leaseLimit)
+	leaseLimit = time.Second
+	e := newEnv(t)
+	r, claim := e.runner(), decode[huginn.Claim](t, claimFor("l14", nil, none))
+	c, err := config.Parse([]byte("huginn: " + e.server.URL + "/huginn/\nexecutors: {codex: {harness: codex}}\nrenew_every: 5\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.config = c
+	h := &held{claim: claim, steering: newSteering(r.client, claim), log: r.log, ending: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	defer time.AfterFunc(700*time.Millisecond, func() { _, _ = r.steer(ctx, h) }).Stop()
+	r.keep(ctx, h, func(error) {})
+	same(t, r.stopped(h), "")
 }
 
 func TestAShortAttemptStillRuns(t *testing.T) {

@@ -44,7 +44,7 @@ func TestALeaseIsRenewedInTimeAfterItsConnectionGoesSilent(t *testing.T) {
 		protocols.SetUnencryptedHTTP2(true)
 		dialled := make(pipes)
 		server := &http.Server{Protocols: &protocols, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, "{}")
+			io.WriteString(w, `{"lease_until": "2027-01-01T00:00:00Z"}`)
 		})}
 		go server.Serve(dialled)
 		client := New("http://huginn.test", "k")
@@ -84,5 +84,13 @@ func TestARefusedClaimSaysWhy(t *testing.T) {
 	_, err := New(server.URL, "runner-key").Claim(t.Context(), []string{"codex"}, 1)
 	if err == nil || !strings.HasSuffix(err.Error(), ": VALIDATION_ERROR no executor for [token]") {
 		t.Fatal(err)
+	}
+}
+
+func TestAnAnswerWithoutALeaseIsNoRenewal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "{}") }))
+	defer server.Close()
+	if lease, err := New(server.URL, "k").Renew(t.Context(), &Claim{}, nil); err == nil {
+		t.Fatal(lease)
 	}
 }

@@ -167,6 +167,9 @@ func (c *Client) Renew(ctx context.Context, claim *Claim, consumed []string) (*L
 	var lease Lease
 	err := c.call(ctx, http.MethodPut, attemptPath(claim, "lease"), claim.Token,
 		map[string]any{"consumed": consumed}, &lease)
+	if err == nil && lease.LeaseUntil.IsZero() {
+		err = errors.New("the renewal answered no lease")
+	}
 	return &lease, err
 }
 

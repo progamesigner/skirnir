@@ -3,6 +3,7 @@ package runner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,8 @@ const (
 	ShuttingDown = "Skírnir is shutting down"
 	// PastDeadline says a harness stops because its attempt has no time left.
 	PastDeadline = "the attempt reached its deadline"
+	// OutOfTouch says a harness stops before another attempt may begin the run again.
+	OutOfTouch = "Skírnir lost touch with Huginn"
 	// Huginn begins a run again in a new session for this reason, if the attempt sent nothing.
 	sessionLost = "session_lost"
 	// Huginn's limit for a result's error, in characters.
@@ -47,6 +50,8 @@ var (
 	Grace = 10 * time.Second
 	// Huginn times an attempt out at its deadline; stop early enough to still report.
 	Margin = Grace + 15*time.Second
+	// How long after its last renewal a harness may run: Huginn's 90 seconds, less its stop.
+	leaseLimit = 90*time.Second - Grace - 5*time.Second
 	// How long a finished answer waits for the last progress, and then for its files.
 	progressLimit = 5 * time.Second
 	deliverLimit  = 2 * time.Minute
@@ -121,9 +126,9 @@ type held struct {
 	ending  chan struct{}
 	why     string
 	endOnce sync.Once
-	// A result is on its way; Huginn may already hold it, so losing the lease is no loss.
-	reporting atomic.Bool
-	reported  atomic.Bool
+	// Ends the attempt's context, with ErrLost as the cause once the lease is lost.
+	cancel   context.CancelCauseFunc
+	reported atomic.Bool
 }
 
 func (h *held) end(why string) {
@@ -141,6 +146,7 @@ func (r *Runner) Attempt(ctx context.Context, claim *huginn.Claim) {
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	h.cancel = cancel
 	kept := make(chan struct{})
 	go func() { defer close(kept); r.keep(ctx, h, cancel) }()
 	defer func() { cancel(nil); <-kept }()
@@ -170,6 +176,16 @@ func (r *Runner) Attempt(ctx context.Context, claim *huginn.Claim) {
 func (r *Runner) keep(ctx context.Context, h *held, cancel context.CancelCauseFunc) {
 	ticker := time.NewTicker(r.config.RenewInterval())
 	defer ticker.Stop()
+	limit := leaseLimit
+	go func() {
+		for left := h.steering.left(limit); left > 0; left = h.steering.left(limit) {
+			if !sleep(ctx, left) {
+				return
+			}
+		}
+		h.end(OutOfTouch)
+		cancel(&harness.Error{Message: OutOfTouch})
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -180,10 +196,7 @@ func (r *Runner) keep(ctx context.Context, h *held, cancel context.CancelCauseFu
 			return
 		}
 		stopped, err := r.steer(ctx, h)
-		if errors.Is(err, huginn.ErrLost) {
-			if !h.reporting.Load() {
-				cancel(huginn.ErrLost)
-			}
+		if err != nil {
 			return
 		}
 		if stopped != "" {
@@ -196,6 +209,7 @@ func (r *Runner) keep(ctx context.Context, h *held, cancel context.CancelCauseFu
 func (r *Runner) steer(ctx context.Context, h *held) (string, error) {
 	lease, err := h.steering.renew(ctx)
 	if errors.Is(err, huginn.ErrLost) {
+		h.cancel(err)
 		return "", err
 	}
 	if err != nil {
@@ -237,7 +251,7 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	r.spaces.Sweep()
 	cwd, release, err := r.spaces.Hold(ctx, run.Workspace())
 	if err != nil {
-		return err
+		return cmp.Or(context.Cause(ctx), err)
 	}
 	ended := false
 	defer func() {
@@ -249,7 +263,7 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	}()
 	fetching, fetched := r.fetching(ctx, h)
 	where, err := receiveInputs(fetching, r.client, h.claim, cwd, r.owner)
-	cut := fetching.Err() != nil && ctx.Err() == nil
+	cut := fetching.Err() != nil && !errors.Is(context.Cause(ctx), huginn.ErrLost)
 	fetched()
 	var missing *inputError
 	if errors.As(err, &missing) {
@@ -302,10 +316,10 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	if result.Reason != sessionLost {
 		missed, err = deliver(sending, r.client, h.claim, cwd, r.owner, h.log)
 	}
+	if errors.Is(err, huginn.ErrLost) || errors.Is(context.Cause(ctx), huginn.ErrLost) {
+		return huginn.ErrLost
+	}
 	if err != nil {
-		if errors.Is(err, huginn.ErrLost) || ctx.Err() != nil {
-			return err
-		}
 		// NOTE: files that cannot go must not cost the run its answer
 		h.log.Warn("the outbox was not delivered", "error", err)
 	}
@@ -358,7 +372,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 			}
 			return result
 		}
-		cut := stopped == ShuttingDown || stopped == PastDeadline
+		cut := stopped == ShuttingDown || stopped == PastDeadline || stopped == OutOfTouch
 		broke := stopped == "" && (code != 0 || outcome.Failure != "")
 		if outcome.Answer != nil && (cut || broke) {
 			// NOTE: background work keeps claude after it answers, and may wake it for a turn that fails
@@ -445,7 +459,7 @@ func (r *Runner) run(ctx context.Context, h *held, turnHarness harness.Harness, 
 		return outcome, -1, why, nil
 	}
 	launch, err := turnHarness.Launch(ctx, turn)
-	if err != nil {
+	if err = cmp.Or(context.Cause(ctx), err); err != nil {
 		return outcome, -1, "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
@@ -610,7 +624,8 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 	if text, ok := result.Output["text"].(string); ok {
 		result.Output["text"] = strings.ReplaceAll(text, "\x00", "")
 	}
-	h.reporting.Store(true)
+	// NOTE: an attempt out of touch still reports, and Huginn may already hold a lost one's result
+	ctx = context.WithoutCancel(ctx)
 	defer h.reported.Store(true)
 	delay := firstBackoff
 	var last error
@@ -642,15 +657,14 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 			// NOTE: a plain failure still frees the run sooner than a lapsed lease
 			result = failed(clip("Huginn refused the result: " + err.Error()))
 			continue
-		case ctx.Err() != nil:
-			return nil
 		}
 		h.log.Warn("reporting failed", "error", err)
 		last = err
-		if try < reportTries-1 {
-			pause(ctx, delay)
-			delay = min(delay*2, lastBackoff)
+		if try == reportTries-1 || time.Until(h.claim.Attempt.Deadline) < delay {
+			break
 		}
+		pause(ctx, delay)
+		delay = min(delay*2, lastBackoff)
 	}
 	if errors.Is(last, huginn.ErrBroken) && result.Output != nil && result.Reason == "" && result.RetryAfter == nil {
 		// NOTE: a lapsed lease would have the finished run done again

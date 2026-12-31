@@ -72,6 +72,7 @@ type fakeHuginn struct {
 	cancelWhen           func() bool
 	lost                 bool
 	renewals             int
+	refused              []string
 	results              map[string]object
 	reports              []object
 	resultFault          func(http.ResponseWriter, int) bool
@@ -153,6 +154,7 @@ func (f *fakeHuginn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.lost {
+		f.refused = append(f.refused, path)
 		answer(409, object{"error": "lost"})
 		return
 	}
