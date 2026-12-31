@@ -38,6 +38,11 @@ func main() {
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
+	// NOTE: flags after the command are not parsed; ignored, they would serve another config
+	if flags.NArg() > 1 {
+		flags.Usage()
+		os.Exit(2)
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	var err error
 	switch flags.Arg(0) {

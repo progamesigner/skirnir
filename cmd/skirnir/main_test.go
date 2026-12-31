@@ -8,12 +8,44 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	if args, ok := os.LookupEnv("SKIRNIR_ARGS"); ok {
+		os.Args = append(os.Args[:1], strings.Fields(args)...)
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// skirnir is the program with these arguments, run as a process of its own.
+func skirnir(t *testing.T, args string) *exec.Cmd {
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), "SKIRNIR_ARGS="+args, "SKIRNIR_TOKEN=runner-key")
+	return cmd
+}
+
+func TestAnArgumentAfterTheCommandIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("huginn: http://huginn.test\nexecutors: {codex: {harness: codex}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := skirnir(t, "-config "+path+" check").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	out, err := skirnir(t, "-config "+path+" check -config other.yaml").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "usage: skirnir [-config FILE]") {
+		t.Fatal(err, string(out))
+	}
+}
 
 func TestAClosedTerminalStopsServingGently(t *testing.T) {
 	if signal.Ignored(syscall.SIGHUP) {
