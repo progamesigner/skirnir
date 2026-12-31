@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"github.com/progamesigner/skirnir/internal/huginn"
@@ -22,12 +21,12 @@ type steering struct {
 	// Handed to the turn under way; a failed turn leaves them to the next attempt.
 	taken []string
 	// A turn finished with them; Huginn has not heard so.
-	used         []string
-	acknowledged map[string]bool
+	used []string
+	seen map[string]bool
 }
 
 func newSteering(client *huginn.Client, claim *huginn.Claim) *steering {
-	return &steering{client: client, claim: claim, acknowledged: map[string]bool{}}
+	return &steering{client: client, claim: claim, seen: map[string]bool{}}
 }
 
 // renew renews the lease, acknowledging the steers used so far.
@@ -39,15 +38,10 @@ func (s *steering) renew(ctx context.Context) (*huginn.Lease, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range sent {
-		s.acknowledged[id] = true
-	}
-	s.used = slices.DeleteFunc(s.used, func(id string) bool { return s.acknowledged[id] })
+	s.used = s.used[len(sent):]
 	for _, steer := range lease.Steers {
-		known := s.acknowledged[steer.ID] || slices.Contains(s.used, steer.ID) ||
-			slices.Contains(s.taken, steer.ID) ||
-			slices.ContainsFunc(s.waiting, func(w huginn.Steer) bool { return w.ID == steer.ID })
-		if !known {
+		if !s.seen[steer.ID] {
+			s.seen[steer.ID] = true
 			s.waiting = append(s.waiting, steer)
 		}
 	}
