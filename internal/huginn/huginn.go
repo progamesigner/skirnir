@@ -90,6 +90,8 @@ type Result struct {
 	Error      string         `json:"error,omitempty"`
 	Reason     string         `json:"reason,omitempty"`
 	RetryAfter *int           `json:"retry_after,omitempty"`
+	// Why it failed in Skírnir's words, for its log; the error may quote the prompt.
+	Why string `json:"-"`
 }
 
 // ErrLost says Huginn no longer counts the attempt as running; its result would be refused.
@@ -196,7 +198,7 @@ func (c *Client) Fetch(ctx context.Context, claim *Claim, blob string, w io.Writ
 		if response.StatusCode == http.StatusNotFound && code(data) == "RUN_BLOB_NOT_FOUND" {
 			return ErrMissingBlob
 		}
-		return check(response, data)
+		return check(response, c.Hide(string(data), claim.Token))
 	}
 	_, err = io.Copy(w, response.Body)
 	return err
@@ -243,7 +245,7 @@ func (c *Client) call(ctx context.Context, method, path, token string, body, int
 	if err != nil {
 		return err
 	}
-	if err := check(response, data); err != nil {
+	if err := check(response, c.Hide(string(data), token)); err != nil {
 		return err
 	}
 	if into == nil {
@@ -285,6 +287,16 @@ func (c *Client) send(ctx context.Context, method, path, token string, body any)
 	return c.HTTP.Do(request)
 }
 
+// Hide takes the runner's and the attempt's token out of a text for the chat or the log.
+func (c *Client) Hide(text, token string) string {
+	for _, secret := range []string{c.Token, token} {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "[token]")
+		}
+	}
+	return text
+}
+
 func attemptPath(claim *Claim, rest string) string {
 	return "/v1/attempts/" + url.PathEscape(claim.Attempt.ID) + "/" + rest
 }
@@ -294,7 +306,7 @@ func lost(status int) bool {
 }
 
 // check turns an answer into ErrLost, a RefusedError, a passing error, or nil.
-func check(response *http.Response, body []byte) error {
+func check(response *http.Response, body string) error {
 	status := response.StatusCode
 	switch {
 	case lost(status):
@@ -320,9 +332,4 @@ func code(body []byte) string {
 	return found.Error
 }
 
-func truncate(body []byte) string {
-	if len(body) > 500 {
-		body = body[:500]
-	}
-	return strings.TrimSpace(string(body))
-}
+func truncate(body string) string { return strings.TrimSpace(body[:min(len(body), 500)]) }

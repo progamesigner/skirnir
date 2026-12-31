@@ -424,8 +424,16 @@ func TestAResultHuginnKeepsFailingOnIsReportedAsAPlainFailure(t *testing.T) {
 	same(t, e.attempt("l14", object{"prompt": "please limit"}, none), object{})
 }
 
-func TestAReportedErrorDoesNotHoldTheAttemptToken(t *testing.T) {
-	same(t, newEnv(t).attempt("l12", object{"prompt": "please leak"}, none)["error"], "refused [token]")
+func TestAHarnessErrorLeaksNoTokenAndIsNotLogged(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner()
+	var logged strings.Builder
+	r.log = slog.New(slog.NewTextHandler(&logged, nil))
+	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l12", object{"prompt": "please leak", "session": "s1"}, none)))
+	same(t, e.huginn.results["l12"]["error"], "refused [token] [token] for: please leak")
+	if text := logged.String(); strings.Contains(text, "please leak") || !strings.Contains(text, "codex exited with 1") {
+		t.Fatal(text)
+	}
 }
 
 func TestAResultCarriesNoNULWhichHuginnCannotStore(t *testing.T) {

@@ -363,7 +363,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 		if outcome.Answer != nil && (cut || broke) {
 			// NOTE: background work keeps claude after it answers, and may wake it for a turn that fails
 			why := reasonOf(executor, outcome, code, stopped)
-			h.log.Warn("the harness did not end well after its answer", "error", why)
+			h.log.Warn("the harness did not end well after its answer", "error", first(stopped, exited(executor, code)))
 			outcome.Text = *outcome.Answer
 			if outcome.Unfinished {
 				why = start(strings.Join(strings.Fields(why), " "), whyLimit)
@@ -400,7 +400,11 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 
 // reasonOf says why a harness did not end well.
 func reasonOf(executor config.Executor, outcome harness.Outcome, code int, stopped string) string {
-	return first(stopped, outcome.Failure, outcome.LastError, outcome.Printed, fmt.Sprintf("%s exited with %d before the turn finished", executor.Harness, code))
+	return first(stopped, outcome.Failure, outcome.LastError, outcome.Printed, exited(executor, code))
+}
+
+func exited(executor config.Executor, code int) string {
+	return fmt.Sprintf("%s exited with %d before the turn finished", executor.Harness, code)
 }
 
 // failure is the result of a turn that did not finish, after the turns that did.
@@ -431,6 +435,7 @@ func (r *Runner) failure(executor config.Executor, outcome harness.Outcome, fini
 			}
 		}
 	}
+	result.Why = first(stopped, result.Reason, exited(executor, code))
 	return result
 }
 
@@ -600,10 +605,8 @@ func (h *held) margin() time.Duration {
 
 // report reports the attempt's result; it answers what became of it, unless Huginn refused.
 func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *huginn.Reported {
-	// NOTE: a harness may quote its token in an error, which goes to the chat and the log
-	result.Error = strings.ReplaceAll(result.Error, h.claim.Token, "[token]")
 	// NOTE: Postgres, behind Huginn, stores no NUL
-	result.Error = clip(strings.ReplaceAll(result.Error, "\x00", ""))
+	result.Error = clip(r.client.Hide(strings.ReplaceAll(result.Error, "\x00", ""), h.claim.Token))
 	if text, ok := result.Output["text"].(string); ok {
 		result.Output["text"] = strings.ReplaceAll(text, "\x00", "")
 	}
@@ -617,8 +620,8 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 		switch {
 		case err == nil:
 			log := h.log.With("status", result.Status)
-			if result.Error != "" {
-				log = log.With("error", result.Error)
+			if why := first(result.Why, result.Reason); why != "" {
+				log = log.With("error", r.client.Hide(why, h.claim.Token))
 			}
 			log.Info("reported")
 			return reported
@@ -657,7 +660,7 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 			reasons = append([]string{reasons[0] + "\n\nThe answer began: " + start(text, answerLimit)}, reasons...)
 		}
 		for _, plain := range reasons {
-			reported, err := r.client.Report(ctx, h.claim, failed(clip(plain)))
+			reported, err := r.client.Report(ctx, h.claim, failed(clip(r.client.Hide(plain, h.claim.Token))))
 			if errors.Is(err, huginn.ErrLost) {
 				h.log.Warn("Huginn refused the result")
 				return nil
@@ -672,7 +675,9 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 	return nil
 }
 
-func failed(reason string) huginn.Result { return huginn.Result{Status: "failed", Error: reason} }
+func failed(reason string) huginn.Result {
+	return huginn.Result{Status: "failed", Error: reason, Why: reason}
+}
 
 func output(o harness.Outcome) map[string]any {
 	var session any
