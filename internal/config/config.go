@@ -157,6 +157,11 @@ func (c *Config) check() error {
 	case len(c.Executors) == 0:
 		return errors.New("executors: name at least one")
 	}
+	for _, path := range []string{c.StateDir, c.Workspaces, from.File} {
+		if err := checkVariables(path); err != nil {
+			return err
+		}
+	}
 	for name, e := range c.Executors {
 		if err := c.checkExecutor(name, &e); err != nil {
 			return fmt.Errorf("executors.%s: %w", name, err)
@@ -189,7 +194,18 @@ func (c *Config) checkExecutor(name string, e *Executor) error {
 	case e.AccountConnectors && !kind.Connected:
 		return fmt.Errorf("a %s executor has no account connectors", e.Harness)
 	}
-	return nil
+	return checkVariables(e.Home)
+}
+
+// checkVariables refuses a path with a variable that is not set, which would lead elsewhere.
+func checkVariables(path string) (err error) {
+	os.Expand(path, func(name string) string {
+		if _, ok := os.LookupEnv(name); !ok {
+			err = fmt.Errorf("%s: $%s is not set", path, name)
+		}
+		return ""
+	})
+	return err
 }
 
 // BaseURL is Huginn's address without a trailing slash.

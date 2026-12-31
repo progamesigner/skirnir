@@ -9,7 +9,7 @@ skirnir -config /etc/skirnir/config.yaml serve   # claim attempts and run them u
 
 A key the config does not know is an error, never ignored. `skirnir check` reports the first mistake it finds and exits with status 1. It reads the config and the token, and with `run_as` it also checks that the user can reach the workspaces. It does not start a harness or call Huginn.
 
-In every path, `~` is the home directory of the user Skírnir runs as and `$NAME` is an environment variable. [`skirnir.example.yaml`](../skirnir.example.yaml) is a complete config to copy from.
+In every path, `~` is the home directory of the user Skírnir runs as and `$NAME` is an environment variable, which must be set. [`skirnir.example.yaml`](../skirnir.example.yaml) is a complete config to copy from.
 
 ## Options
 

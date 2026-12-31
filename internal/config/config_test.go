@@ -33,6 +33,13 @@ func TestAKeyTheConfigDoesNotKnowIsRefused(t *testing.T) {
 	refused(t, minimal+"credential_env: X\n", "credential_env")
 }
 
+func TestAPathWithAVariableThatIsNotSetIsRefused(t *testing.T) {
+	for _, line := range []string{"state_dir: $NOT_SET/x", "workspaces: '${NOT_SET}/x'", "token: {value_from: {file: $NOT_SET/x}}"} {
+		refused(t, minimal+line+"\n", "$NOT_SET is not set")
+	}
+	refused(t, "huginn: http://h/\nexecutors: {c: {harness: codex, home: $NOT_SET}}\n", "$NOT_SET is not set")
+}
+
 func TestALeaseOutlivesAMissedRenewal(t *testing.T) {
 	// NOTE: a lease lasts 90 seconds in Huginn
 	for _, every := range []string{"0", "31", "120"} {
