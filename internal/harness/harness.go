@@ -83,6 +83,8 @@ type Outcome struct {
 	Answer *string
 	// It left work open with that answer, or has begun another turn since.
 	Unfinished bool
+	// It has not said that its turn finished, which a harness that exits well does.
+	Incomplete bool
 	// Set only when the turn itself failed; errors alone may precede a success.
 	Failure   string
 	LastError string
@@ -147,7 +149,17 @@ type base struct {
 	outcome Outcome
 }
 
-func (b *base) Outcome() Outcome { return b.outcome }
+func (b *base) Outcome() Outcome {
+	outcome := b.outcome
+	// NOTE: copilot does not document that every turn that finished says so
+	switch b.executor.Harness {
+	case "codex", "claude":
+		outcome.Incomplete = outcome.Answer == nil
+	case "opencode":
+		outcome.Incomplete = outcome.Text == "" && outcome.LastError != ""
+	}
+	return outcome
+}
 
 func (b *base) Listens() bool { return false }
 

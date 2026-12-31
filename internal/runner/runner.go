@@ -364,7 +364,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 			h.steering.finish()
 			return huginn.Result{Status: "succeeded", Output: output(outcome)}
 		}
-		if stopped == "" && code == 0 && outcome.Failure == "" {
+		if stopped == "" && code == 0 && outcome.Failure == "" && !outcome.Incomplete {
 			finished = &outcome
 			h.steering.finish()
 			if outcome.Session == "" {
@@ -392,7 +392,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 
 // reasonOf says why a harness did not end well.
 func reasonOf(executor config.Executor, outcome harness.Outcome, code int, stopped string) string {
-	return first(stopped, outcome.Failure, outcome.LastError, fmt.Sprintf("%s exited with %d", executor.Harness, code))
+	return first(stopped, outcome.Failure, outcome.LastError, fmt.Sprintf("%s exited with %d before the turn finished", executor.Harness, code))
 }
 
 // failure is the result of a turn that did not finish, after the turns that did.

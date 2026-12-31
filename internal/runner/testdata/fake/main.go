@@ -140,6 +140,9 @@ func codex() {
 	switch mode {
 	case "hang":
 		time.Sleep(60 * time.Second)
+	case "drop":
+		message("working on it")
+		return
 	case "fail":
 		emit(map[string]any{"type": "error", "message": "model refused"})
 		failed("the model failed")
@@ -189,12 +192,15 @@ func codex() {
 		}
 		data, _ := json.Marshal(files)
 		message(string(data))
+		emit(map[string]any{"type": "turn.completed", "usage": map[string]any{}})
 		return
 	case "big":
 		message(strings.Repeat("y", 200_000))
+		emit(map[string]any{"type": "turn.completed", "usage": map[string]any{}})
 		return
 	case "nul":
 		message("one\x00two")
+		emit(map[string]any{"type": "turn.completed", "usage": map[string]any{}})
 		return
 	case "warn":
 		emit(map[string]any{"type": "error", "message": "metadata missing, using fallback"})
@@ -248,6 +254,8 @@ func claude() {
 	switch mode {
 	case "hang":
 		time.Sleep(60 * time.Second)
+	case "drop":
+		return
 	case "limit":
 		info := map[string]any{"status": "rejected", "resetsAt": time.Now().Unix() + 600}
 		emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": info, "session_id": session})
@@ -329,6 +337,10 @@ func opencode() {
 	}
 	text := func(message, value string) {
 		event("text", map[string]any{"part": map[string]any{"type": "text", "messageID": message, "text": value}})
+	}
+	if last(prompt) == "drop" {
+		event("error", map[string]any{"error": map[string]any{"message": "Model unavailable"}})
+		return
 	}
 	text("m1", "working on it")
 	switch last(prompt) {

@@ -24,6 +24,18 @@ func TestAFailedTurnReportsWhyAndItsSession(t *testing.T) {
 	})
 }
 
+func TestAHarnessThatStopsBeforeItsTurnFinishedFailsTheRun(t *testing.T) {
+	for executor, want := range map[string][2]string{
+		"codex":    {"codex exited with 0 before the turn finished", "working on it"},
+		"claude":   {"claude exited with 0 before the turn finished", "working on it"},
+		"opencode": {"Model unavailable", ""},
+	} {
+		e := newEnv(t)
+		result := e.attempt("a12", object{"prompt": "please drop"}, claimOptions{executor: executor})
+		same(t, [3]any{result["status"], result["error"], result["output"].(object)["text"]}, [3]any{"failed", want[0], want[1]})
+	}
+}
+
 func TestAnErrorEventAloneDoesNotFailATurn(t *testing.T) {
 	e := newEnv(t)
 	same(t, e.attempt("a2", object{"prompt": "please warn"}, none)["status"], "succeeded")
