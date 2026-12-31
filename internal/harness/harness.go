@@ -324,7 +324,7 @@ func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
 func list(v any) []any { l, _ := v.([]any); return l }
 
-// text renders a value as Python's str(value or fallback) would, for messages.
+// text is a string as it is and any other value as JSON; fallback stands for none.
 func text(v any, fallback string) string {
 	switch value := v.(type) {
 	case nil:
@@ -334,16 +334,6 @@ func text(v any, fallback string) string {
 			return fallback
 		}
 		return value
-	case bool:
-		if !value {
-			return fallback
-		}
-		return "True"
-	case float64:
-		if value == 0 {
-			return fallback
-		}
-		return strconv.FormatFloat(value, 'f', -1, 64)
 	default:
 		data, err := json.Marshal(value)
 		if err != nil {
