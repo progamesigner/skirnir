@@ -28,8 +28,6 @@ type stream struct {
 	mu      sync.Mutex
 	seq     int
 	pending []huginn.Event
-	// One flush at a time, so batches go out in order.
-	flushing sync.Mutex
 }
 
 func (s *stream) add(name string, data map[string]any) {
@@ -64,8 +62,6 @@ func (s *stream) run(ctx, sending context.Context) {
 
 // flush sends the pending events and answers whether Huginn took them all.
 func (s *stream) flush(ctx context.Context) bool {
-	s.flushing.Lock()
-	defer s.flushing.Unlock()
 	for {
 		s.mu.Lock()
 		// NOTE: a copy, since add may shift the pending events while they are sent
