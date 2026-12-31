@@ -422,6 +422,10 @@ func TestAResultHuginnKeepsFailingOnIsReportedAsAPlainFailure(t *testing.T) {
 	same(t, e.attempt("l14", object{"prompt": "please limit"}, none), object{})
 }
 
+func TestAReportedErrorDoesNotHoldTheAttemptToken(t *testing.T) {
+	same(t, newEnv(t).attempt("l12", object{"prompt": "please leak"}, none)["error"], "refused [token]")
+}
+
 func TestAResultCarriesNoNULWhichHuginnCannotStore(t *testing.T) {
 	e := newEnv(t)
 	same(t, e.attempt("l15", object{"prompt": "please nul"}, none)["output"].(object)["text"], "onetwo")

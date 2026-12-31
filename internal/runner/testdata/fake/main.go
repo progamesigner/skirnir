@@ -156,6 +156,8 @@ func codex() {
 	case "fail":
 		emit(map[string]any{"type": "error", "message": "model refused"})
 		failed("the model failed")
+	case "leak":
+		failed("refused " + os.Getenv("HUGINN_JOB_TOKEN"))
 	case "slow":
 		time.Sleep(500 * time.Millisecond)
 	case "tool":

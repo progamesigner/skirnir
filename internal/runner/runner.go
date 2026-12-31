@@ -599,6 +599,8 @@ func (h *held) margin() time.Duration {
 
 // report reports the attempt's result; it answers what became of it, unless Huginn refused.
 func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *huginn.Reported {
+	// NOTE: a harness may quote its token in an error, which goes to the chat and the log
+	result.Error = strings.ReplaceAll(result.Error, h.claim.Token, "[token]")
 	// NOTE: Postgres, behind Huginn, stores no NUL
 	result.Error = clip(strings.ReplaceAll(result.Error, "\x00", ""))
 	if text, ok := result.Output["text"].(string); ok {
