@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"syscall"
@@ -69,9 +68,6 @@ func load(path string) (*config.Config, *proc.User, error) {
 	}
 	if c.RunAs == "" {
 		return c, nil, nil
-	}
-	if runtime.GOOS != "linux" {
-		return nil, nil, errors.New("run_as works on Linux only; run Skírnir under its own account")
 	}
 	if os.Geteuid() != 0 {
 		return nil, nil, errors.New("run_as needs Skírnir to start as root")
