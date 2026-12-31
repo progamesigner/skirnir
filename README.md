@@ -91,18 +91,6 @@ A line with `msg="claiming failed"` means Skírnir cannot reach Huginn or Huginn
 | Change the code, run the checks or publish a release | [Development](docs/development.md) |
 | Change the code with a coding agent | [AGENTS.md](AGENTS.md) |
 
-## Development
-
-With Go 1.27.5 or newer and [uv](https://docs.astral.sh/uv/) for `uvx`, from a checkout:
-
-```sh
-go test -race ./...
-uvx pre-commit run --all-files
-make build
-```
-
-The tests run the runner against a fake Huginn and a fake harness, so they need neither. `make build` writes `dist/skirnir`. [Development](docs/development.md) says where things are in the code and what CI checks.
-
 ## License
 
 The source code and documentation for Skírnir are licensed under the [Apache License 2.0](LICENSE). Third-party licenses are included in the separate release license archive.
