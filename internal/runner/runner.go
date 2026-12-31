@@ -313,7 +313,8 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 		result.Output["text"] = join(text, notDelivered(missed))
 	}
 	if reported := r.report(ctx, h, result); reported != nil {
-		ended = reported.Ended()
+		// NOTE: the files Huginn did not take are nowhere else
+		ended = reported.Ended() && len(missed) == 0
 	}
 	return nil
 }

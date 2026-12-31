@@ -86,13 +86,13 @@ A run's `inputs` are files from the conversation. Before the harness starts, Sk�
 
 A new session is also told to put files it hands back in `outbox/`. When the turns end, Skírnir uploads each file there to Huginn, which passes it to the conversation, and removes it. A file larger than 20 MiB, one Skírnir cannot read, one Huginn refuses outright, or one that fails three times moves to the same place under `undelivered/`, so a later turn does not send it again.
 
-Uploads stop after two minutes in all, or 5 seconds before the attempt's deadline (sooner for an attempt shorter than 100 seconds) if that comes first, so that the result still arrives in time; what is left goes with the conversation's next turn. The answer ends by naming the files that did not go with it, the first ten by name.
+Uploads stop after two minutes in all, or 5 seconds before the attempt's deadline (sooner for an attempt shorter than 100 seconds) if that comes first, so that the result still arrives in time; what is left goes with the conversation's next turn. A run with a workspace of its own has no next turn, so its workspace stays until it is idle for `workspace_idle_days`. The answer ends by naming the files that did not go with it, the first ten by name.
 
 ## Workspaces
 
 Each run carries a `workspace_key`, and each key gets a directory under `workspaces` (by default `<state_dir>/workspaces`). The runs of one conversation share a key, so a later turn finds the files an earlier one left and can resume a session that lives in that directory. A run that asked for an `isolated` session has a key of its own. Runs of one key take turns: a second waits until the first lets go, and its lease is renewed while it waits.
 
-The workspace of an isolated run, or of a run with no conversation, whose key is `run:<id>`, is deleted once Huginn says the run has ended; it stays while the run may try again. Any workspace no run has held for `workspace_idle_days` (14 by default) is deleted before the next attempt starts.
+The workspace of an isolated run, or of a run with no conversation, whose key is `run:<id>`, is deleted once Huginn says the run has ended; it stays while the run may try again or when a file was not delivered. Any workspace no run has held for `workspace_idle_days` (14 by default) is deleted before the next attempt starts.
 
 Skírnir notes each workspace it makes or uses in `.skirnir/` beside them, and deletes no directory there without a note. You can keep other directories under `workspaces`; Skírnir leaves them alone.
 

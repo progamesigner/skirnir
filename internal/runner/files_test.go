@@ -190,6 +190,10 @@ func TestAnAnswerDoesNotWaitLongForWhatHuginnDoesNotTake(t *testing.T) {
 		if took := time.Since(started); took > 5*time.Second {
 			t.Errorf("%s: the answer came after %s", stuck, took)
 		}
+		if stuck == "/blobs" {
+			// NOTE: no later turn delivers them, so they stay for the owner to find
+			same(t, tree(t, e.folder("run:run-f14"), "outbox"), []string{"charts", "charts/a.png", "報告.md"})
+		}
 	}
 }
 
