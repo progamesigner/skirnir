@@ -144,7 +144,11 @@ func (c *Client) Claim(ctx context.Context, executors []string, wait int) (*Clai
 		return nil, nil
 	}
 	if response.StatusCode >= 300 {
-		return nil, fmt.Errorf("claiming answered %s", response.Status)
+		data, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		// NOTE: only what Huginn's errors hold, for a proxy's page may be anything
+		var said struct{ Error, Detail string }
+		_ = json.Unmarshal(data, &said)
+		return nil, fmt.Errorf("claiming answered %s: %s", response.Status, c.Hide(said.Error+" "+said.Detail, ""))
 	}
 	var claim Claim
 	if err := json.NewDecoder(response.Body).Decode(&claim); err != nil {

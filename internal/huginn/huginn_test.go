@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -71,4 +73,16 @@ func TestALeaseIsRenewedInTimeAfterItsConnectionGoesSilent(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestARefusedClaimSaysWhy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		io.WriteString(w, `{"error": "VALIDATION_ERROR", "detail": "no executor for runner-key", "sent": "Bearer runner-key"}`)
+	}))
+	defer server.Close()
+	_, err := New(server.URL, "runner-key").Claim(t.Context(), []string{"codex"}, 1)
+	if err == nil || !strings.HasSuffix(err.Error(), ": VALIDATION_ERROR no executor for [token]") {
+		t.Fatal(err)
+	}
 }
