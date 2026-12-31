@@ -37,8 +37,9 @@ func (s *stream) add(name string, data map[string]any) {
 	defer s.mu.Unlock()
 	s.seq++
 	s.pending = append(s.pending, huginn.Event{Seq: s.seq, Event: name, Data: data})
-	if over := len(s.pending) - kept; over > 0 {
-		s.pending = append(s.pending[:0], s.pending[over:]...)
+	if len(s.pending) > kept {
+		s.pending[0] = huginn.Event{}
+		s.pending = s.pending[1:]
 	}
 }
 
@@ -106,5 +107,5 @@ func (s *stream) drop(seq int) {
 	for i < len(s.pending) && s.pending[i].Seq <= seq {
 		i++
 	}
-	s.pending = append(s.pending[:0], s.pending[i:]...)
+	s.pending = slices.Delete(s.pending, 0, i)
 }
