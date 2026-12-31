@@ -19,7 +19,6 @@ const MostConsumed = 100
 
 type Attempt struct {
 	ID       string    `json:"id"`
-	Number   int       `json:"number"`
 	Executor string    `json:"executor"`
 	Deadline time.Time `json:"deadline"`
 }
@@ -76,7 +75,6 @@ type Lease struct {
 
 // Reported is what Huginn made of a reported result.
 type Reported struct {
-	Attempt string `json:"attempt"`
 	// Queued again when the attempt failed and the run may try once more.
 	Run string `json:"run"`
 }
