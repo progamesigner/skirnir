@@ -124,7 +124,10 @@ const (
 )
 
 func New(base, token string) *Client {
-	return &Client{HTTP: &http.Client{}, Base: base, Token: token}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// NOTE: without pings, HTTP/2 keeps sending on a connection that went silent
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
+	return &Client{HTTP: &http.Client{Transport: transport}, Base: base, Token: token}
 }
 
 // Claim asks for an attempt, waiting up to `wait` seconds; nil when there is none.
