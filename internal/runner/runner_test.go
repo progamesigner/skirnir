@@ -39,6 +39,8 @@ func TestAHarnessThatStopsBeforeItsTurnFinishedFailsTheRun(t *testing.T) {
 }
 
 func TestAnErrorEventAloneDoesNotFailATurn(t *testing.T) {
+	// NOTE: a turn may only call tools, and so write nothing
+	same(t, newEnv(t).attempt("a13", object{"prompt": "please recover"}, claimOptions{executor: "opencode"})["status"], "succeeded")
 	e := newEnv(t)
 	same(t, e.attempt("a2", object{"prompt": "please warn"}, none)["status"], "succeeded")
 }

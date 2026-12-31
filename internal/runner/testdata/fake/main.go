@@ -349,6 +349,11 @@ func opencode() {
 	text := func(message, value string) {
 		event("text", map[string]any{"part": map[string]any{"type": "text", "messageID": message, "text": value}})
 	}
+	if last(prompt) == "recover" {
+		event("error", map[string]any{"error": map[string]any{"message": "retrying"}})
+		event("step_finish", map[string]any{"part": map[string]any{"type": "step-finish", "reason": "stop"}})
+		return
+	}
 	if last(prompt) == "drop" {
 		event("error", map[string]any{"error": map[string]any{"message": "Model unavailable"}})
 		return

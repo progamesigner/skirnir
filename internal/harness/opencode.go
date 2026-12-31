@@ -123,6 +123,10 @@ func (o *Opencode) Line(line string) []Event {
 			return tool(text(part["tool"], ""), "failed")
 		}
 		return tool(text(part["tool"], ""), "finished")
+	case "step_finish":
+		if part["reason"] == "stop" {
+			o.outcome.LastError = ""
+		}
 	case "error":
 		o.outcome.LastError = text(object(found["error"])["message"], "opencode reported an error")
 	}
