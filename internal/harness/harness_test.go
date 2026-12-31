@@ -242,6 +242,7 @@ func TestRateLimitReadsTheError(t *testing.T) {
 		"usage limit hit, try again in 1.5 minutes": {true, seconds(90)},
 		"quota exhausted, try again in 30 days":     {true, seconds(LongestRest)},
 		"the model failed":                          {false, nil},
+		"write failed: Disk quota exceeded":         {false, nil},
 	} {
 		limited, after := RateLimit(text)
 		if limited != want.limited || !reflect.DeepEqual(after, want.after) {

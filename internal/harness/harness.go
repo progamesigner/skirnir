@@ -277,7 +277,8 @@ var (
 
 // RateLimit says whether an error tells of a spent quota, and for how long.
 func RateLimit(text string) (bool, *int) {
-	if !limited.MatchString(text) {
+	// NOTE: a full disk says nothing of the account's quota
+	if !limited.MatchString(strings.ReplaceAll(strings.ToLower(text), "disk quota", "")) {
 		return false, nil
 	}
 	found := retryIn.FindStringSubmatch(text)
