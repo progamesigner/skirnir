@@ -47,6 +47,9 @@ var (
 	Grace = 10 * time.Second
 	// Huginn times an attempt out at its deadline; stop early enough to still report.
 	Margin = Grace + 15*time.Second
+	// How long a finished answer waits for the last progress, and then for its files.
+	progressLimit = 5 * time.Second
+	deliverLimit  = 2 * time.Minute
 
 	// Session ids as harnesses make them; nothing a shell or an option parser reads.
 	sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$`)
@@ -284,12 +287,16 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	sending, enough := context.WithCancel(ctx)
 	defer enough()
 	defer time.AfterFunc(time.Until(attempt.Deadline)-h.margin()/5, enough).Stop()
-	streaming, stop := context.WithCancel(sending)
+	progress, quiet := context.WithCancel(sending)
+	defer quiet()
+	streaming, stop := context.WithCancel(progress)
 	sent := make(chan struct{})
-	go func() { defer close(sent); events.run(streaming, sending) }()
+	go func() { defer close(sent); events.run(streaming, progress) }()
 	result := r.turns(ctx, h, executor, turn, events)
 	stop()
+	defer time.AfterFunc(progressLimit, quiet).Stop()
 	<-sent
+	defer time.AfterFunc(deliverLimit, enough).Stop()
 	var missed []string
 	// NOTE: files an earlier turn left would count as something this attempt sent
 	if result.Reason != sessionLost {

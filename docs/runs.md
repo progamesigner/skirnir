@@ -78,7 +78,7 @@ While the harness works, Skírnir sends what it prints to Huginn as run events, 
 - `progress` with `{"text"}`: a message the agent wrote along the way. agy streams its words instead, as `delta` with `{"text"}`.
 - `tool` with `{"name", "phase"}`: a tool the agent called, as `started`, then `finished` or `failed`. opencode tells of a tool only once it is done.
 
-Each attempt numbers its events from 1. Events Huginn has not taken are sent again, in order, until it takes them or the attempt ends. While Huginn does not answer, Skírnir holds the newest 2000 events and drops older ones. A line of output that Skírnir cannot read as progress does not end the turn.
+Each attempt numbers its events from 1. Events Huginn has not taken are sent again, in order, until it takes them or the attempt ends. Once the turns end, the result waits at most 5 seconds for them. While Huginn does not answer, Skírnir holds the newest 2000 events and drops older ones. A line of output that Skírnir cannot read as progress does not end the turn.
 
 ## Files
 
@@ -86,7 +86,7 @@ A run's `inputs` are files from the conversation. Before the harness starts, Sk�
 
 A new session is also told to put files it hands back in `outbox/`. When the turns end, Skírnir uploads each file there to Huginn, which passes it to the conversation, and removes it. A file larger than 20 MiB, one Skírnir cannot read, one Huginn refuses outright, or one that fails three times moves to the same place under `undelivered/`, so a later turn does not send it again.
 
-Uploads stop 5 seconds before the attempt's deadline (sooner for an attempt shorter than 100 seconds), so that the result still arrives in time; what is left goes with the conversation's next turn. The answer ends by naming the files that did not go with it, the first ten by name.
+Uploads stop after two minutes in all, or 5 seconds before the attempt's deadline (sooner for an attempt shorter than 100 seconds) if that comes first, so that the result still arrives in time; what is left goes with the conversation's next turn. The answer ends by naming the files that did not go with it, the first ten by name.
 
 ## Workspaces
 

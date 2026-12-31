@@ -179,6 +179,20 @@ func TestWhatHuginnTakesTooLongDoesNotHoldUpTheResult(t *testing.T) {
 	}
 }
 
+func TestAnAnswerDoesNotWaitLongForWhatHuginnDoesNotTake(t *testing.T) {
+	defer func(p, d time.Duration) { progressLimit, deliverLimit = p, d }(progressLimit, deliverLimit)
+	progressLimit, deliverLimit = 300*time.Millisecond, 300*time.Millisecond
+	for _, stuck := range []string{"/blobs", "/events"} {
+		e := newEnv(t)
+		e.huginn.stuck = stuck
+		started := time.Now()
+		same(t, e.attempt("f14", object{"prompt": "make"}, none)["status"], "succeeded")
+		if took := time.Since(started); took > 5*time.Second {
+			t.Errorf("%s: the answer came after %s", stuck, took)
+		}
+	}
+}
+
 // saysNotDelivered checks that the answer is there and ends by naming the files.
 func saysNotDelivered(t *testing.T, result object, files string) {
 	t.Helper()
