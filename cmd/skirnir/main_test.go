@@ -51,7 +51,8 @@ func TestASecondSignalEndsSkirnirAtOnce(t *testing.T) {
 	reported := make(chan struct{}, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/attempts" {
-			fmt.Fprint(w, `{"attempt": {"id": "a", "executor": "gone"}, "run": {"id": "r"}, "token": "k"}`)
+			deadline := time.Now().Add(time.Hour).Format(time.RFC3339)
+			fmt.Fprintf(w, `{"attempt": {"id": "a", "executor": "gone", "deadline": %q}, "run": {"id": "r"}, "token": "k"}`, deadline)
 			return
 		}
 		reported <- struct{}{}
