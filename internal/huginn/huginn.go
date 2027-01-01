@@ -2,7 +2,6 @@
 package huginn
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -277,7 +276,7 @@ func (c *Client) send(ctx context.Context, method, path, token string, body any)
 		if err != nil {
 			return nil, err
 		}
-		reader = bytes.NewReader(data)
+		reader = strings.NewReader(c.Hide(string(data), token))
 		headers["Content-Type"] = "application/json"
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.Base+path, reader)
@@ -294,11 +293,12 @@ func (c *Client) send(ctx context.Context, method, path, token string, body any)
 	return c.HTTP.Do(request)
 }
 
-// Hide takes the runner's and the attempt's token out of a text for the chat or the log.
+// Hide takes the runner's and the attempt's token out of a text or JSON; call it before a cut.
 func (c *Client) Hide(text, token string) string {
 	for _, secret := range []string{c.Token, token} {
 		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "[token]")
+			quoted, _ := json.Marshal(secret)
+			text = strings.NewReplacer(secret, "[token]", string(quoted[1:len(quoted)-1]), "[token]").Replace(text)
 		}
 	}
 	return text

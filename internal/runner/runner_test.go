@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -288,8 +289,8 @@ func TestASpentQuotaIsReportedAsARateLimit(t *testing.T) {
 
 func TestTextBeforeTheSessionIsNoRateLimit(t *testing.T) {
 	r := newEnv(t).runner()
-	result := r.failure(r.config.Executors["codex"], harness.Outcome{Printed: "my prompt on a quota"}, nil, 2, "")
-	same(t, [2]string{result.Error, result.Reason}, [2]string{"my prompt on a quota", ""})
+	result := r.failure(r.config.Executors["codex"], harness.Outcome{Printed: "error: a quota"}, nil, 2, "")
+	same(t, [2]string{result.Error, result.Reason}, [2]string{"error: a quota", ""})
 }
 
 func TestASpentQuotaFailsTheAttemptAndClaimsGoOn(t *testing.T) {
@@ -455,6 +456,46 @@ func TestAHarnessErrorLeaksNoTokenAndIsNotLogged(t *testing.T) {
 	}
 }
 
+func TestATokenIsHiddenBeforeItsLineIsCutOrQuoted(t *testing.T) {
+	// NOTE: neither is whole on any line
+	same(t, newEnv(t).attempt("l20", object{"prompt": "please escape"}, none)["error"], "[token]")
+	same(t, newEnv(t).attempt("l21", object{"prompt": "please split"}, claimOptions{executor: "opencode"})["output"].(object)["text"], "[token]")
+
+	// NOTE: a session with the token in it cannot be resumed once hidden, so none is kept
+	same(t, newEnv(t).attempt("l24", object{"prompt": "please name"}, none)["output"].(object)["session"], nil)
+	tool := agyEnv(t)
+	tool.attempt("l25", object{"prompt": "please name"}, claimOptions{executor: "agy"})
+	if sent := fmt.Sprint(tool.huginn.events["l25"]); strings.Contains(sent, "token-l25") || !strings.Contains(sent, "curl [token]") {
+		t.Error(sent)
+	}
+
+	// NOTE: a token that is also a word of the harness's own events
+	named := newEnv(t)
+	runner := named.runner()
+	runner.client.Token = "turn"
+	runner.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l22", object{"prompt": "hi"}, none)))
+	same(t, named.huginn.results["l22"]["status"], "succeeded")
+
+	same(t, newEnv(t).attempt("l15", object{"prompt": "please crop"}, none)["error"], "error "+strings.Repeat("x", 485)+"[token]z…")
+	answer := newEnv(t).attempt("l16", object{"prompt": "please leak"}, claimOptions{executor: "claude"})["output"].(object)["text"].(string)
+	if !strings.HasSuffix(answer, "cut off: refused [token].") {
+		t.Fatal(answer)
+	}
+
+	e := newEnv(t)
+	e.write("listing.fail", nil)
+	r := e.runner()
+	var logged strings.Builder
+	r.log = slog.New(slog.NewTextHandler(&logged, nil))
+	r.Attempt(context.Background(), decode[huginn.Claim](t, claimFor("l17", object{"prompt": "hi"}, none)))
+	if why := e.huginn.results["l17"]["error"].(string); strings.Contains(why, "l17") || !strings.Contains(why, "cannot list") {
+		t.Fatal(why)
+	}
+	if text := logged.String(); strings.Contains(text, "cannot list") || !strings.Contains(text, "codex cannot start") {
+		t.Fatal(text)
+	}
+}
+
 func TestAResultCarriesNoNULWhichHuginnCannotStore(t *testing.T) {
 	e := newEnv(t)
 	same(t, e.attempt("l15", object{"prompt": "please nul"}, none)["output"].(object)["text"], "onetwo")
@@ -540,7 +581,7 @@ func TestAnAttemptOutOfTouchReportsUntilItsDeadlineOnly(t *testing.T) {
 	defer func(d time.Duration) { firstBackoff = d }(firstBackoff)
 	firstBackoff = 50 * time.Millisecond
 	start := time.Now()
-	r.report(ctx, &held{claim: claim, log: r.log}, failed("x"))
+	r.report(ctx, &held{claim: claim, log: r.log}, failed("", "x"))
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("still reporting after %s", took)
 	}

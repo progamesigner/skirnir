@@ -88,7 +88,7 @@ type Outcome struct {
 	// Set only when the turn itself failed; errors alone may precede a success.
 	Failure   string
 	LastError string
-	// The last line of text before the session opened, or the last that tells of an error.
+	// The last error told as text before the session opened.
 	Printed string
 	// The harness knows no session of the id it was to continue, so it did nothing.
 	SessionLost bool
@@ -163,12 +163,11 @@ func (b *base) Outcome() Outcome {
 	return outcome
 }
 
-// print keeps text from before the session; codex follows an error with its usage.
+// print keeps an error told before the session; other text may be the prompt.
 func (b *base) print(line string) {
-	line = strings.TrimSpace(strings.ToValidUTF8(line[:min(len(line), 500)], ""))
-	isError := func(s string) bool { return strings.HasPrefix(strings.ToLower(s), "error") }
-	if b.outcome.Session == "" && line != "" && (isError(line) || !isError(b.outcome.Printed)) {
-		b.outcome.Printed = line
+	if b.outcome.Session == "" && strings.HasPrefix(strings.ToLower(line), "error") {
+		// NOTE: a copy, not to hold the whole line; the runner hides tokens, then cuts it shorter
+		b.outcome.Printed = strings.TrimSpace(strings.Clone(line[:min(len(line), 4096)]))
 	}
 }
 
@@ -256,11 +255,7 @@ func (b *base) listJSON(ctx context.Context, turn Turn, env map[string]string, a
 	}
 	err = waited
 	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if len(detail) > 500 {
-			detail = detail[len(detail)-500:]
-		}
-		return nil, fail("%s exited with %d: %s", what, cmd.ProcessState.ExitCode(), detail)
+		return nil, fail("%s exited with %d: %s", what, cmd.ProcessState.ExitCode(), strings.TrimSpace(stderr.String()))
 	}
 	var listed any
 	if err := json.Unmarshal(stdout.Bytes(), &listed); err != nil {

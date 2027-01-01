@@ -54,6 +54,10 @@ func save(call map[string]any) {
 
 // listing prints the recorded file, or the fallback, for a harness's own listing command.
 func listing(file, fallback string) {
+	if _, err := os.Stat(record("listing.fail")); err == nil {
+		fmt.Fprintf(os.Stderr, "%s cannot list %s", os.Getenv("HUGINN_JOB_TOKEN"), strings.Repeat("y", 480))
+		os.Exit(1)
+	}
 	if _, err := os.Stat(record("listing.hang")); err == nil {
 		time.Sleep(60 * time.Second)
 	}
@@ -129,6 +133,10 @@ func codex() {
 	call(prompt, map[string]any{"home": env("CODEX_HOME")})
 	mode := last(prompt)
 	unauthorized(mode)
+	if mode == "crop" {
+		fmt.Println("error " + strings.Repeat("x", 485) + os.Getenv("HUGINN_JOB_TOKEN") + strings.Repeat("z", 9000))
+		os.Exit(1)
+	}
 	turns, _ := os.OpenFile(record("turns.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	fmt.Fprintln(turns, mode)
 	turns.Close()
@@ -138,6 +146,9 @@ func codex() {
 			stay()
 		}
 		os.Exit(1)
+	}
+	if mode == "name" {
+		session = "id-" + os.Getenv("HUGINN_JOB_TOKEN")
 	}
 	emit(map[string]any{"type": "thread.started", "thread_id": session})
 	message := func(text string) {
@@ -158,6 +169,10 @@ func codex() {
 		failed("the model failed")
 	case "leak":
 		failed("refused " + os.Getenv("HUGINN_JOB_TOKEN") + " runner-key for: " + prompt)
+	case "escape":
+		text, _ := json.Marshal(os.Getenv("HUGINN_JOB_TOKEN"))
+		fmt.Printf(`{"type": "turn.failed", "error": {"message": %s}}`+"\n", strings.ReplaceAll(string(text), "-", `\u002d`))
+		os.Exit(1)
 	case "slow":
 		time.Sleep(500 * time.Millisecond)
 	case "tool":
@@ -275,6 +290,10 @@ func claude() {
 		os.Exit(1)
 	}
 	result(map[string]any{"subtype": "success", "is_error": false, "result": "answer to " + prompt})
+	if mode == "leak" {
+		result(map[string]any{"is_error": true, "result": "refused " + os.Getenv("HUGINN_JOB_TOKEN")})
+		os.Exit(1)
+	}
 	if mode == "relapse" {
 		// NOTE: background work that ends wakes claude for another turn, which fails here
 		info := map[string]any{"status": "rejected", "resetsAt": time.Now().Unix() + 600}
@@ -332,6 +351,8 @@ func opencode() {
 		case "gone":
 			fmt.Fprintln(os.Stderr, "Session not found: gone")
 			os.Exit(1)
+		case "stuck":
+			time.Sleep(60 * time.Second)
 		case "unreadable":
 			fmt.Fprintln(os.Stderr, "Standalone server exited before reporting readiness")
 			os.Exit(1)
@@ -360,6 +381,11 @@ func opencode() {
 	}
 	text("m1", "working on it")
 	switch last(prompt) {
+	case "split":
+		token := os.Getenv("HUGINN_JOB_TOKEN")
+		text("m2", token[:4])
+		text("m2", token[4:])
+		return
 	case "hang":
 		time.Sleep(60 * time.Second)
 	case "fail":
@@ -429,6 +455,9 @@ func agy() {
 			switch last(text) {
 			case "hang":
 				time.Sleep(60 * time.Second)
+			case "name":
+				update := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t", "title": "curl " + os.Getenv("HUGINN_JOB_TOKEN")}
+				send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": session, "update": update}})
 			case "quit":
 				os.Exit(3)
 			case "fail":

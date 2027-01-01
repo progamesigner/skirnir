@@ -94,3 +94,20 @@ func TestAnAnswerWithoutALeaseIsNoRenewal(t *testing.T) {
 		t.Fatal(lease)
 	}
 }
+
+func TestNoTokenLeavesInARequestsBodyHoweverItIsWritten(t *testing.T) {
+	var sent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = r.Header.Get("Authorization") + " " + string(body)
+		io.WriteString(w, "{}")
+	}))
+	defer server.Close()
+	events := []Event{{1, "tool", map[string]any{"name": `run a&b"c with attempt-1`}}}
+	if _, err := New(server.URL, `a&b"c`).Publish(t.Context(), &Claim{Token: "attempt-1"}, events); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Bearer attempt-1 {"events":[{"seq":1,"event":"tool","data":{"name":"run [token] with [token]"}}]}`; sent != want {
+		t.Fatal(sent)
+	}
+}

@@ -38,6 +38,8 @@ const (
 	errorLimit = 4000
 	// How much of an error goes into the sentence that says work was cut off.
 	whyLimit = 200
+	// How much of an error printed before the session is reported, in characters.
+	printedLimit = 500
 	// How much of an answer Huginn cannot take goes into the error.
 	answerLimit = 1000
 	reportTries = 8
@@ -228,18 +230,18 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	h.log.Info("running", "run", run.ID, "kind", run.Kind, "executor", attempt.Executor)
 	executor, ok := r.config.Executors[attempt.Executor]
 	if !ok {
-		r.report(ctx, h, failed(fmt.Sprintf("no executor '%s'", attempt.Executor)))
+		r.report(ctx, h, failed("no such executor", fmt.Sprintf("no executor '%s'", attempt.Executor)))
 		return nil
 	}
 	prompt, _ := run.Payload["prompt"].(string)
 	if strings.TrimSpace(prompt) == "" {
-		r.report(ctx, h, failed("the payload has no prompt"))
+		r.report(ctx, h, failed("no prompt", "the payload has no prompt"))
 		return nil
 	}
 	session := sessionOf(run.Payload, attempt.Executor)
 	if session != "" && !sessionID.MatchString(session) {
 		// NOTE: a harness would read a leading - as an option; cmd.exe runs shims, reading & and |
-		r.report(ctx, h, failed(fmt.Sprintf("invalid session '%s'", session)))
+		r.report(ctx, h, failed("invalid session", fmt.Sprintf("invalid session '%s'", session)))
 		return nil
 	}
 	// NOTE: a resumed session already holds what its first turn was told
@@ -267,7 +269,7 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 	fetched()
 	var missing *inputError
 	if errors.As(err, &missing) {
-		result := failed(err.Error())
+		result := failed("inputs missing", err.Error())
 		if missing.again {
 			// NOTE: no harness has started, so trying again repeats nothing
 			result.RetryAfter = new(int)
@@ -276,7 +278,7 @@ func (r *Runner) attempt(ctx context.Context, h *held) error {
 		return nil
 	}
 	if err != nil && cut {
-		result := failed("fetching the run's files took too long")
+		result := failed("inputs too slow", "fetching the run's files took too long")
 		result.RetryAfter = new(int)
 		if why := r.stopped(h); why != "" {
 			result = r.failure(executor, harness.Outcome{}, nil, 0, why)
@@ -361,7 +363,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 	for {
 		outcome, code, stopped, err := r.run(ctx, h, harness.For(executor), turn, logPath, events)
 		if err != nil {
-			result := failed(err.Error())
+			result := failed(executor.Harness+" cannot start", err.Error())
 			var cannot *harness.Error
 			if finished != nil {
 				result.Output = output(*finished)
@@ -380,7 +382,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 			h.log.Warn("the harness did not end well after its answer", "error", first(stopped, exited(executor, code)))
 			outcome.Text = *outcome.Answer
 			if outcome.Unfinished {
-				why = start(strings.Join(strings.Fields(why), " "), whyLimit)
+				why = start(r.client.Hide(strings.Join(strings.Fields(why), " "), turn.Token), whyLimit)
 				outcome.Text = join(outcome.Text, "The work after this answer was cut off: "+strings.TrimSuffix(why, ".")+".")
 			}
 			h.steering.finish()
@@ -394,7 +396,7 @@ func (r *Runner) turns(ctx context.Context, h *held, executor config.Executor, t
 			}
 			// NOTE: steers sent since the last renewal count too
 			if stopped, err = r.steer(ctx, h); err != nil {
-				return failed(err.Error())
+				return failed("renewing failed", err.Error())
 			}
 			if stopped == "" {
 				steers := h.steering.take()
@@ -424,7 +426,7 @@ func exited(executor config.Executor, code int) string {
 // failure is the result of a turn that did not finish, after the turns that did.
 func (r *Runner) failure(executor config.Executor, outcome harness.Outcome, finished *harness.Outcome, code int, stopped string) huginn.Result {
 	reason := reasonOf(executor, outcome, code, stopped)
-	result := failed(reason)
+	result := failed("", reason)
 	// NOTE: the session holds whatever the turn did, so the next turn resumes it
 	session, text := outcome.Session, outcome.Text
 	if finished != nil {
@@ -547,7 +549,9 @@ func (r *Runner) run(ctx context.Context, h *held, turnHarness harness.Harness, 
 		<-read
 	}
 	<-fed
-	return turnHarness.Outcome(), cmd.ProcessState.ExitCode(), stopped, nil
+	outcome = turnHarness.Outcome()
+	outcome.Printed = start(r.client.Hide(outcome.Printed, turn.Token), printedLimit)
+	return outcome, cmd.ProcessState.ExitCode(), stopped, nil
 }
 
 // read logs and folds each line the harness prints; one that listens also gets it.
@@ -624,6 +628,10 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 	if text, ok := result.Output["text"].(string); ok {
 		result.Output["text"] = strings.ReplaceAll(text, "\x00", "")
 	}
+	// NOTE: a session with a token hidden in it could not be resumed
+	if session, _ := result.Output["session"].(string); r.client.Hide(session, h.claim.Token) != session {
+		result.Output["session"] = nil
+	}
 	// NOTE: an attempt out of touch still reports, and Huginn may already hold a lost one's result
 	ctx = context.WithoutCancel(ctx)
 	defer h.reported.Store(true)
@@ -636,7 +644,7 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 		case err == nil:
 			log := h.log.With("status", result.Status)
 			if why := first(result.Why, result.Reason); why != "" {
-				log = log.With("error", r.client.Hide(why, h.claim.Token))
+				log = log.With("error", why)
 			}
 			log.Info("reported")
 			return reported
@@ -655,7 +663,7 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 				return nil
 			}
 			// NOTE: a plain failure still frees the run sooner than a lapsed lease
-			result = failed(clip("Huginn refused the result: " + err.Error()))
+			result = failed("result refused", clip("Huginn refused the result: "+err.Error()))
 			continue
 		}
 		h.log.Warn("reporting failed", "error", err)
@@ -671,10 +679,10 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 		reasons := []string{"Huginn could not take the result: " + last.Error()}
 		if text, _ := result.Output["text"].(string); text != "" && result.Status == "succeeded" {
 			// NOTE: the answer itself may be what Huginn cannot store, so the reason alone comes next
-			reasons = append([]string{reasons[0] + "\n\nThe answer began: " + start(text, answerLimit)}, reasons...)
+			reasons = append([]string{reasons[0] + "\n\nThe answer began: " + start(r.client.Hide(text, h.claim.Token), answerLimit)}, reasons...)
 		}
 		for _, plain := range reasons {
-			reported, err := r.client.Report(ctx, h.claim, failed(clip(r.client.Hide(plain, h.claim.Token))))
+			reported, err := r.client.Report(ctx, h.claim, failed("result not taken", clip(plain)))
 			if errors.Is(err, huginn.ErrLost) {
 				h.log.Warn("Huginn refused the result")
 				return nil
@@ -689,8 +697,9 @@ func (r *Runner) report(ctx context.Context, h *held, result huginn.Result) *hug
 	return nil
 }
 
-func failed(reason string) huginn.Result {
-	return huginn.Result{Status: "failed", Error: reason, Why: reason}
+// failed is a failure; why is its kind, for the log, since the reason may quote the prompt.
+func failed(why, reason string) huginn.Result {
+	return huginn.Result{Status: "failed", Error: reason, Why: why}
 }
 
 func output(o harness.Outcome) map[string]any {

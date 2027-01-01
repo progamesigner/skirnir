@@ -51,7 +51,7 @@ The harness runs in the run's workspace, in its own process group (a Job Object 
 
 ## The result
 
-A succeeded attempt reports `{"text": <the agent's last message>, "session": <session id>}`. A failed one reports why the harness says the turn failed, or else the last error it reported, or else the last line it printed before it opened a session (an error, if one was among them), or else its exit code. codex and claude fail too when they exit without saying that the turn finished, and opencode when it reported an error and wrote nothing. An error longer than 4000 characters keeps its end. A failed attempt also reports the output once the harness has opened a session, but Huginn keeps a session only from a run that succeeded, so the chat's next turn resumes the one before the failure.
+A succeeded attempt reports `{"text": <the agent's last message>, "session": <session id>}`. A failed one reports why the harness says the turn failed, or else the last error it reported, or else the last line beginning with "error" that it printed before it opened a session, or else its exit code. codex and claude fail too when they exit without saying that the turn finished, and opencode when it reported an error and wrote nothing. An error longer than 4000 characters keeps its end. A failed attempt also reports the output once the harness has opened a session, but Huginn keeps a session only from a run that succeeded, so the chat's next turn resumes the one before the failure.
 
 ### Lost session
 
